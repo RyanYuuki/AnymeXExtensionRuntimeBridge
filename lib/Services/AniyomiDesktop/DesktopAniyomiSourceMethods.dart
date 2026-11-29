@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import '../../Logger.dart';
@@ -122,8 +123,15 @@ class DesktopAniyomiSourceMethods extends SourceMethods {
 
   @override
   Stream<Video> getVideoListStream(DEpisode episode,
-      {SourceParams? parameters}) {
-    return BridgeDispatcher().invokeStreamMethod('aniyomiGetVideoListStream', {
+      {SourceParams? parameters}) async* {
+    if (Platform.isIOS) {
+      final videos = await getVideoList(episode, parameters: parameters);
+      for (final v in videos) {
+        yield v;
+      }
+      return;
+    }
+    await for (final event in BridgeDispatcher().invokeStreamMethod('aniyomiGetVideoListStream', {
       'sourceId': source.id,
       'isAnime': isAnime,
       'episode': {
@@ -135,12 +143,22 @@ class DesktopAniyomiSourceMethods extends SourceMethods {
         'scanlator': episode.scanlator,
       },
       if (parameters != null) 'parameters': parameters.toJson(),
-    }).map((event) {
-      final data = (event is String)
-          ? jsonDecode(event)
-          : Map<String, dynamic>.from(event as Map);
-      return Video.fromJson(Map<String, dynamic>.from(data));
-    });
+    })) {
+      if (event == null || event == 'completed') continue;
+      dynamic data;
+      if (event is String) {
+        try {
+          data = jsonDecode(event);
+        } catch (_) {
+          continue;
+        }
+      } else if (event is Map) {
+        data = event;
+      }
+      if (data is Map) {
+        yield Video.fromJson(Map<String, dynamic>.from(data));
+      }
+    }
   }
 
   @override

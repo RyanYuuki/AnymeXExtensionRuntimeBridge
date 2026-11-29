@@ -155,6 +155,14 @@ class AnymeXExtensionBridge {
     debugPrint('AnymeXExtensionBridge: $log');
   };
 
+  static Future<bool> setDns({
+    String mode = 'system',
+    String? url,
+    String? ip,
+  }) {
+    return AnymeXRuntimeBridge.setDns(mode: mode, url: url, ip: ip);
+  }
+
   static void dispose() {
     if (_initialized) {
       _initialized = false;

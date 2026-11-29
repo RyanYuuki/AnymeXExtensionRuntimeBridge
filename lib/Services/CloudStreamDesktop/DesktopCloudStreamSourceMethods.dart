@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 import '../../Logger.dart';
 import '../../Models/DEpisode.dart';
@@ -87,11 +88,23 @@ class DesktopCloudStreamSourceMethods extends SourceMethods {
 
   @override
   Stream<Video> getVideoListStream(DEpisode episode,
-      {SourceParams? parameters}) {
-    return BridgeDispatcher().invokeStreamMethod('csGetVideoListStream', {
+      {SourceParams? parameters}) async* {
+    if (Platform.isIOS) {
+      final videos = await getVideoList(episode, parameters: parameters);
+      for (final v in videos) {
+        yield v;
+      }
+      return;
+    }
+    await for (final event in BridgeDispatcher().invokeStreamMethod('csGetVideoListStream', {
       'sourceId': source.id,
       'url': episode.url,
-    }).map((e) => Video.fromCs(Map<String, dynamic>.from(e as Map)));
+    })) {
+      if (event == null || event == 'completed') continue;
+      if (event is Map) {
+        yield Video.fromCs(Map<String, dynamic>.from(event));
+      }
+    }
   }
 
   List<Video> parseVideos(List<dynamic> list) {

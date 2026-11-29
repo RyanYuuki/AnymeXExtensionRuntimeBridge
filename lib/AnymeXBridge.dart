@@ -350,6 +350,39 @@ class AnymeXRuntimeBridge {
     }
   }
 
+  static Future<bool> setDns({
+    String mode = 'system',
+    String? url,
+    String? ip,
+  }) async {
+    if (!isSupportedPlatform) return false;
+    if (Platform.isAndroid) {
+      try {
+        final res = await _channel.invokeMethod<bool>('setDns', {
+          'mode': mode,
+          if (url != null) 'url': url,
+          if (ip != null) 'ip': ip,
+        });
+        return res ?? false;
+      } catch (e) {
+        Logger.log('setDns failed: $e');
+        return false;
+      }
+    } else {
+      try {
+        final res = await BridgeDispatcher().invokeMethod('setDns', {
+          'mode': mode,
+          if (url != null) 'url': url,
+          if (ip != null) 'ip': ip,
+        });
+        return res == 'ok' || res == true;
+      } catch (e) {
+        Logger.log('setDns (desktop) failed: $e');
+        return false;
+      }
+    }
+  }
+
   static Future<void> clearCookies([String? url]) async {
     try {
       if (url != null && url.isNotEmpty) {

@@ -35,13 +35,18 @@ class BridgeDispatcher {
 
   Stream<dynamic> invokeStreamMethod(String method, Map<String, dynamic> args) {
     if (Platform.isIOS) {
+      final actualMethod = switch (method) {
+        'aniyomiGetVideoListStream' || 'getVideoListStream' => 'getVideoList',
+        'csGetVideoListStream' => 'csGetVideoList',
+        _ => method,
+      };
       final controller = StreamController<dynamic>();
-      invokeMethod(method, args).then((data) {
+      invokeMethod(actualMethod, args).then((data) {
         if (data is List) {
           for (final item in data) {
             controller.add(item);
           }
-        } else if (data != null) {
+        } else if (data != null && data != 'completed') {
           controller.add(data);
         }
         controller.close();
