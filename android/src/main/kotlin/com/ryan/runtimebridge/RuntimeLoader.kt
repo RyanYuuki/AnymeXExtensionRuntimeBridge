@@ -3,19 +3,29 @@ package com.ryan.runtimebridge
 import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Build
-import android.util.Log
+import android.os.Process
+import android.system.Os
+import android.system.OsConstants
 import dalvik.system.DexClassLoader
 import java.io.File
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 
 object RuntimeLoader {
 
-    private const val TAG = "RuntimeLoader"
+    private const val ZIP_EOCD_MIN_SIZE = 22
+    private const val ZIP_EOCD_MAX_SEARCH = 65535 + ZIP_EOCD_MIN_SIZE
+    private const val ZIP_EOCD_SIGNATURE = 0x06054b50
+    private const val ZIP_CD_SIGNATURE = 0x02014b50
+    private const val ZIP_LFH_SIGNATURE = 0x04034b50
 
     private class ChildFirstClassLoader(
         dexPath: String,
         optimizedDirectory: String?,
-        private val librarySearchPath: String?,
+        librarySearchPath: String?,
         parent: ClassLoader
     ) : DexClassLoader(dexPath, optimizedDirectory, librarySearchPath, parent) {
 
@@ -60,59 +70,213 @@ object RuntimeLoader {
 
             return c
         }
+    }
 
-        override fun findLibrary(name: String?): String? {
-            if (name != null && librarySearchPath != null) {
-                val direct = File(librarySearchPath, "lib$name.so")
-                if (direct.exists()) {
-                    return direct.absolutePath
-                }
-            }
-            return super.findLibrary(name)
+    private fun is64BitProcess(): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            return Process.is64Bit()
+        }
+        return try {
+            val vmRuntimeClass = Class.forName("dalvik.system.VMRuntime")
+            val getRuntime = vmRuntimeClass.getMethod("getRuntime")
+            val vmRuntime = getRuntime.invoke(null)
+            val is64BitMethod = vmRuntimeClass.getMethod("is64Bit")
+            is64BitMethod.invoke(vmRuntime) as Boolean
+        } catch (_: Throwable) {
+            System.getProperty("os.arch")?.contains("64") == true
         }
     }
 
-    private fun extractNativeLibraries(context: Context, apkFile: File) {
-        val abiList = Build.SUPPORTED_ABIS
-        val outDir = File(context.codeCacheDir, "plugin_libs").apply {
-            mkdirs()
-        }
-
-        ZipFile(apkFile).use { zip ->
-            var matchedAbi: String? = null
-            for (abi in abiList) {
-                val prefix = "lib/$abi/"
-                val hasMatch = zip.entries().asSequence().any {
-                    it.name.startsWith(prefix) && it.name.endsWith(".so")
-                }
-                if (hasMatch) {
-                    matchedAbi = abi
-                    break
-                }
+    private fun getHintedProcessAbis(context: Context?, is64Bit: Boolean): List<String> {
+        val nativeDirName = context?.applicationInfo?.nativeLibraryDir?.let { File(it).name }
+        val osArch = System.getProperty("os.arch")?.lowercase() ?: ""
+        return if (is64Bit) {
+            when {
+                nativeDirName == "arm64" || osArch.contains("aarch64") -> listOf("arm64-v8a")
+                nativeDirName == "x86_64" || osArch == "x86_64" || osArch == "amd64" -> listOf("x86_64")
+                else -> emptyList()
             }
+        } else {
+            when {
+                nativeDirName == "arm" || osArch.startsWith("arm") -> listOf("armeabi-v7a", "armeabi")
+                nativeDirName == "x86" || osArch == "x86" || osArch == "i686" || osArch == "i386" -> listOf("x86")
+                else -> emptyList()
+            }
+        }
+    }
 
-            if (matchedAbi != null) {
-                val prefix = "lib/$matchedAbi/"
-                zip.entries().asSequence()
-                    .filter { it.name.startsWith(prefix) && it.name.endsWith(".so") }
-                    .forEach { entry ->
-                        val libName = entry.name.substringAfterLast('/')
-                        val out = File(outDir, libName)
-                        if (!out.exists() || out.length() != entry.size) {
-                            if (out.exists()) {
-                                out.setWritable(true, false)
-                                out.delete()
-                            }
-                            zip.getInputStream(entry).use { input ->
-                                out.outputStream().use(input::copyTo)
-                            }
-                            out.setReadable(true, false)
-                            out.setExecutable(true, false)
-                            out.setWritable(false, false)
+    fun getProcessSupportedAbis(context: Context? = null): List<String> {
+        val is64Bit = is64BitProcess()
+        val bitAbis = (if (is64Bit) Build.SUPPORTED_64_BIT_ABIS else Build.SUPPORTED_32_BIT_ABIS).toList()
+        val hinted = getHintedProcessAbis(context, is64Bit)
+        val combined = (hinted + bitAbis).distinct()
+        return combined.ifEmpty { Build.SUPPORTED_ABIS.toList() }
+    }
+
+    private fun deleteFileForce(file: File) {
+        try {
+            file.setWritable(true, false)
+            if (file.isDirectory) {
+                file.deleteRecursively()
+            } else {
+                file.delete()
+            }
+        } catch (_: Throwable) {}
+    }
+
+    private fun findMatchedAbi(apkFile: File, abiList: List<String>): String? {
+        return ZipFile(apkFile).use { zip ->
+            val entries = zip.entries().asSequence()
+                .filter { it.name.startsWith("lib/") && it.name.endsWith(".so") }
+                .map { it.name }
+                .toList()
+            abiList.firstOrNull { abi ->
+                val prefix = "lib/$abi/"
+                entries.any { it.startsWith(prefix) }
+            }
+        }
+    }
+
+    private fun canLoadNativeLibsDirectlyFromApk(apkFile: File, matchedAbi: String): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false
+        val pageSize = try {
+            Os.sysconf(OsConstants._SC_PAGESIZE).coerceAtLeast(4096L)
+        } catch (_: Throwable) {
+            4096L
+        }
+        val targetPrefix = "lib/$matchedAbi/"
+        return try {
+            RandomAccessFile(apkFile, "r").use { raf ->
+                val fileLength = raf.length()
+                if (fileLength < ZIP_EOCD_MIN_SIZE) return false
+
+                val searchLen = minOf(fileLength, ZIP_EOCD_MAX_SEARCH.toLong()).toInt()
+                val tailStart = fileLength - searchLen
+                val tail = ByteArray(searchLen)
+                raf.seek(tailStart)
+                raf.readFully(tail)
+                val tailBuf = ByteBuffer.wrap(tail).order(ByteOrder.LITTLE_ENDIAN)
+
+                var eocdOffset = -1
+                for (pos in (searchLen - ZIP_EOCD_MIN_SIZE) downTo 0) {
+                    if (tailBuf.getInt(pos) == ZIP_EOCD_SIGNATURE) {
+                        val commentLen = tailBuf.getShort(pos + 20).toInt() and 0xFFFF
+                        if (pos + ZIP_EOCD_MIN_SIZE + commentLen == searchLen) {
+                            eocdOffset = pos
+                            break
                         }
                     }
+                }
+                if (eocdOffset < 0) return false
+
+                val totalEntries = tailBuf.getShort(eocdOffset + 10).toInt() and 0xFFFF
+                val cdSize = tailBuf.getInt(eocdOffset + 12).toLong() and 0xFFFFFFFFL
+                val cdOffset = tailBuf.getInt(eocdOffset + 16).toLong() and 0xFFFFFFFFL
+                if (totalEntries == 0xFFFF || cdSize == 0xFFFFFFFFL || cdOffset == 0xFFFFFFFFL) {
+                    return false
+                }
+                if (cdOffset + cdSize > tailStart + eocdOffset) return false
+                if (cdSize > 16L * 1024L * 1024L) return false
+
+                val cdBytes = ByteArray(cdSize.toInt())
+                raf.seek(cdOffset)
+                raf.readFully(cdBytes)
+                val cdBuf = ByteBuffer.wrap(cdBytes).order(ByteOrder.LITTLE_ENDIAN)
+                val lfhBytes = ByteArray(30)
+                val lfhBuf = ByteBuffer.wrap(lfhBytes).order(ByteOrder.LITTLE_ENDIAN)
+
+                var pos = 0
+                var matchedCount = 0
+                for (i in 0 until totalEntries) {
+                    if (pos + 46 > cdBytes.size) return false
+                    if (cdBuf.getInt(pos) != ZIP_CD_SIGNATURE) return false
+
+                    val method = cdBuf.getShort(pos + 10).toInt() and 0xFFFF
+                    val nameLen = cdBuf.getShort(pos + 28).toInt() and 0xFFFF
+                    val extraLen = cdBuf.getShort(pos + 30).toInt() and 0xFFFF
+                    val commentLen = cdBuf.getShort(pos + 32).toInt() and 0xFFFF
+                    val lfhOffset = cdBuf.getInt(pos + 42).toLong() and 0xFFFFFFFFL
+
+                    if (pos + 46 + nameLen > cdBytes.size) return false
+                    val entryName = String(cdBytes, pos + 46, nameLen, Charsets.UTF_8)
+                    pos += 46 + nameLen + extraLen + commentLen
+
+                    if (entryName.startsWith(targetPrefix) && entryName.endsWith(".so")) {
+                        if (method != ZipEntry.STORED) return false
+                        if (lfhOffset + 30 > fileLength) return false
+                        raf.seek(lfhOffset)
+                        raf.readFully(lfhBytes)
+                        if (lfhBuf.getInt(0) != ZIP_LFH_SIGNATURE) return false
+
+                        val localNameLen = lfhBuf.getShort(26).toInt() and 0xFFFF
+                        val localExtraLen = lfhBuf.getShort(28).toInt() and 0xFFFF
+                        val dataOffset = lfhOffset + 30L + localNameLen + localExtraLen
+                        if (dataOffset % pageSize != 0L) return false
+                        matchedCount++
+                    }
+                }
+                matchedCount > 0
             }
+        } catch (_: Throwable) {
+            false
         }
+    }
+
+    private fun extractNativeLibrariesFallback(
+        context: Context,
+        apkFile: File,
+        matchedAbi: String,
+        apkUpdated: Boolean
+    ): String {
+        val outDir = File(context.codeCacheDir, "plugin_libs/$matchedAbi").apply {
+            mkdirs()
+        }
+        if (apkUpdated) {
+            outDir.listFiles()?.forEach { deleteFileForce(it) }
+        }
+
+        val prefix = "lib/$matchedAbi/"
+        ZipFile(apkFile).use { zip ->
+            zip.entries().asSequence()
+                .filter { it.name.startsWith(prefix) && it.name.endsWith(".so") }
+                .forEach { entry ->
+                    val libName = entry.name.substringAfterLast('/')
+                    val out = File(outDir, libName)
+                    if (!out.exists() || out.length() != entry.size) {
+                        if (out.exists()) {
+                            deleteFileForce(out)
+                        }
+                        zip.getInputStream(entry).use { input ->
+                            out.outputStream().use(input::copyTo)
+                        }
+                        out.setReadable(true, false)
+                        out.setExecutable(true, false)
+                        out.setWritable(false, false)
+                    }
+                }
+        }
+        return outDir.absolutePath
+    }
+
+    private fun resolveNativeLibrarySearchPath(
+        context: Context,
+        apkFile: File,
+        apkUpdated: Boolean
+    ): String? {
+        val rootPluginLibs = File(context.codeCacheDir, "plugin_libs")
+        if (rootPluginLibs.exists()) {
+            rootPluginLibs.listFiles()?.filter { it.isFile }?.forEach { deleteFileForce(it) }
+        }
+
+        val matchedAbi = findMatchedAbi(apkFile, getProcessSupportedAbis(context)) ?: return null
+        if (canLoadNativeLibsDirectlyFromApk(apkFile, matchedAbi)) {
+            if (rootPluginLibs.exists()) {
+                deleteFileForce(rootPluginLibs)
+            }
+            return "${apkFile.absolutePath}!/lib/$matchedAbi"
+        }
+
+        return extractNativeLibrariesFallback(context, apkFile, matchedAbi, apkUpdated)
     }
 
     @SuppressLint("SetWorldReadable")
@@ -170,13 +334,11 @@ object RuntimeLoader {
             if (!exists()) mkdirs()
         }
 
-        extractNativeLibraries(context, dst)
-
-        val nativeLibsDir = File(context.codeCacheDir, "plugin_libs")
+        val librarySearchPath = resolveNativeLibrarySearchPath(context, dst, shouldCopy)
         val loader = ChildFirstClassLoader(
             dst.absolutePath,
             optimizedDir.absolutePath,
-            nativeLibsDir.absolutePath,
+            librarySearchPath,
             context.classLoader
         )
 

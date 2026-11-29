@@ -230,7 +230,7 @@ class AnymexExtensionRuntimeBridgePlugin : FlutterPlugin, ActivityAware {
     private fun handleAnymeX(call: MethodCall, result: MethodResult) {
         when (call.method) {
             "getAbi" -> {
-                val primaryAbi = android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a"
+                val primaryAbi = RuntimeLoader.getProcessSupportedAbis(context).firstOrNull() ?: "arm64-v8a"
                 result.success(primaryAbi)
             }
             "loadAnymeXRuntimeHost" -> {
@@ -301,6 +301,18 @@ class AnymexExtensionRuntimeBridgePlugin : FlutterPlugin, ActivityAware {
                 } catch (e: Exception) {
                     Log.e(TAG, "setUserAgent failed: ${e.message}")
                     result.error("UA_ERROR", e.message, null)
+                }
+            }
+            "setDns" -> {
+                val mode = call.argument<String>("mode")
+                val url = call.argument<String>("url")
+                val ip = call.argument<String>("ip")
+                try {
+                    call("setDns", mode, url, ip)
+                    result.success(true)
+                } catch (e: Exception) {
+                    Log.e(TAG, "setDns failed: ${e.message}")
+                    result.error("DNS_ERROR", e.message, null)
                 }
             }
             "clearCookies" -> {
