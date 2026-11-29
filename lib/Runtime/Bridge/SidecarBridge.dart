@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:path/path.dart' as p;
 import '../RuntimePaths.dart';
 
 class SidecarBridge {
@@ -10,60 +11,173 @@ class SidecarBridge {
 
   Process? _process;
   bool _initialized = false;
+  Completer<void>? _initCompleter;
   final _completers = <String, Completer<dynamic>>{};
   final _streamControllers = <String, StreamController<dynamic>>{};
   final _tokenToRequestIds = <String, Set<String>>{};
   int _requestId = 0;
 
+  bool get isInitialized => _initialized || _process != null;
+
+  Future<void> _applyPendingUpdate(String bridgeJarPath) async {
+    final pendingFile = File('$bridgeJarPath.pending');
+    if (!await pendingFile.exists()) return;
+    try {
+      if (await pendingFile.length() < 1024) {
+        await pendingFile.delete();
+        return;
+      }
+      final targetFile = File(bridgeJarPath);
+      if (await targetFile.exists()) {
+        await targetFile.delete();
+      }
+      await pendingFile.rename(bridgeJarPath);
+    } catch (_) {}
+  }
+
+  Future<String> _prepareLaunchJarPath(String bridgeJarPath) async {
+    if (!Platform.isWindows) return bridgeJarPath;
+    try {
+      final sourceFile = File(bridgeJarPath);
+      if (!await sourceFile.exists()) return bridgeJarPath;
+
+      final stat = await sourceFile.stat();
+      final cacheDir = Directory(p.join(p.dirname(bridgeJarPath), '.runtime_cache'));
+      if (!await cacheDir.exists()) {
+        await cacheDir.create(recursive: true);
+      }
+
+      final cachedName = 'runtime_${stat.size}_${stat.modified.millisecondsSinceEpoch}.jar';
+      final cachedFile = File(p.join(cacheDir.path, cachedName));
+
+      await for (final entity in cacheDir.list()) {
+        if (entity is File && entity.path != cachedFile.path) {
+          try {
+            await entity.delete();
+          } catch (_) {}
+        }
+      }
+
+      final needsCopy = !await cachedFile.exists() || await cachedFile.length() != stat.size;
+      if (needsCopy) {
+        final copyTmp = File(p.join(cacheDir.path, '$cachedName.$pid.tmp'));
+        try {
+          if (await copyTmp.exists()) {
+            await copyTmp.delete();
+          }
+          await sourceFile.copy(copyTmp.path);
+          if (await cachedFile.exists()) {
+            try {
+              await cachedFile.delete();
+            } catch (_) {}
+          }
+          if (!await cachedFile.exists()) {
+            await copyTmp.rename(cachedFile.path);
+          } else {
+            await copyTmp.delete();
+          }
+        } catch (_) {
+          if (await copyTmp.exists()) {
+            try {
+              await copyTmp.delete();
+            } catch (_) {}
+          }
+          if (!await cachedFile.exists() || await cachedFile.length() != stat.size) {
+            final pidFallback = File(p.join(cacheDir.path, 'runtime_${pid}_${DateTime.now().millisecondsSinceEpoch}.jar'));
+            await sourceFile.copy(pidFallback.path);
+            return pidFallback.path;
+          }
+        }
+      }
+
+      return cachedFile.path;
+    } catch (_) {
+      return bridgeJarPath;
+    }
+  }
+
   Future<void> initialize(String bridgeJarPath) async {
-    if (_initialized) return;
-
-    final paths = RuntimePaths();
-    final javaPath = await paths.javaExecutablePath;
-
-    if (javaPath == null) {
-      throw StateError(
-          'Java executable not found. Please ensure JRE is installed.');
+    if (_initialized && _process != null) return;
+    if (_initCompleter != null) {
+      return _initCompleter!.future;
     }
 
-    final completer = Completer<void>();
+    final initCompleter = Completer<void>();
+    _initCompleter = initCompleter;
 
-    print('Starting Sidecar Process: $javaPath -Dfile.encoding=UTF-8 -Dsun.stdout.encoding=UTF-8 -Dsun.stderr.encoding=UTF-8 -Xms256m -Xmx4096m -jar $bridgeJarPath');
-    
-    _process = await Process.start(javaPath, [
-      '-Dfile.encoding=UTF-8',
-      '-Dsun.stdout.encoding=UTF-8',
-      '-Dsun.stderr.encoding=UTF-8',
-      '-Xms256m',
-      '-Xmx4096m',
-      '-noverify',
-      '-jar',
-      bridgeJarPath
-    ]);
+    try {
+      final paths = RuntimePaths();
+      final javaPath = await paths.javaExecutablePath;
 
-    _process!.stdout
-        .transform(const Utf8Decoder(allowMalformed: true))
-        .transform(const LineSplitter())
-        .listen(_handleResponse);
-
-    _process!.stderr
-        .transform(const Utf8Decoder(allowMalformed: true))
-        .transform(const LineSplitter())
-        .listen((line) {
-      print('[Sidecar Log] $line');
-      if (line.contains("AnymeX Sidecar Process Started") && !completer.isCompleted) {
-        completer.complete();
+      if (javaPath == null) {
+        throw StateError(
+            'Java executable not found. Please ensure JRE is installed.');
       }
-    });
 
-    await completer.future.timeout(const Duration(seconds: 10), onTimeout: () {
-      if (!completer.isCompleted) {
-        print('[Sidecar] Warning: Startup signal not received, continuing anyway...');
-        completer.complete();
+      await _applyPendingUpdate(bridgeJarPath);
+      final launchJarPath = await _prepareLaunchJarPath(bridgeJarPath);
+
+      final startupCompleter = Completer<void>();
+
+      print('Starting Sidecar Process: $javaPath -Dfile.encoding=UTF-8 -Dsun.stdout.encoding=UTF-8 -Dsun.stderr.encoding=UTF-8 -Xms256m -Xmx4096m -jar $launchJarPath');
+
+      final proc = await Process.start(javaPath, [
+        '-Dfile.encoding=UTF-8',
+        '-Dsun.stdout.encoding=UTF-8',
+        '-Dsun.stderr.encoding=UTF-8',
+        '-Xms256m',
+        '-Xmx4096m',
+        '-noverify',
+        '-jar',
+        launchJarPath
+      ]);
+      _process = proc;
+
+      proc.stdout
+          .transform(const Utf8Decoder(allowMalformed: true))
+          .transform(const LineSplitter())
+          .listen(_handleResponse);
+
+      proc.stderr
+          .transform(const Utf8Decoder(allowMalformed: true))
+          .transform(const LineSplitter())
+          .listen((line) {
+        print('[Sidecar Log] $line');
+        if (line.contains("AnymeX Sidecar Process Started") && !startupCompleter.isCompleted) {
+          startupCompleter.complete();
+        }
+      });
+
+      unawaited(proc.exitCode.then((_) {
+        if (identical(_process, proc)) {
+          _process = null;
+          _initialized = false;
+        }
+      }));
+
+      await startupCompleter.future.timeout(const Duration(seconds: 10), onTimeout: () {
+        if (!startupCompleter.isCompleted) {
+          print('[Sidecar] Warning: Startup signal not received, continuing anyway...');
+          startupCompleter.complete();
+        }
+      });
+
+      if (identical(_process, proc)) {
+        _initialized = true;
       }
-    });
-
-    _initialized = true;
+      if (!initCompleter.isCompleted) {
+        initCompleter.complete();
+      }
+    } catch (e, s) {
+      if (!initCompleter.isCompleted) {
+        initCompleter.completeError(e, s);
+      }
+      rethrow;
+    } finally {
+      if (identical(_initCompleter, initCompleter)) {
+        _initCompleter = null;
+      }
+    }
   }
 
   void _handleResponse(String line) {
@@ -200,7 +314,17 @@ class SidecarBridge {
   }
 
   void dispose() {
-    _process?.kill();
+    unawaited(disposeAsync());
+  }
+
+  Future<void> disposeAsync() async {
+    final inFlightInit = _initCompleter;
+    if (inFlightInit != null) {
+      try {
+        await inFlightInit.future;
+      } catch (_) {}
+    }
+    final proc = _process;
     _process = null;
     _initialized = false;
     for (var completer in _completers.values) {
@@ -210,11 +334,43 @@ class SidecarBridge {
     }
     for (var controller in _streamControllers.values) {
       controller.addError('Bridge disposed');
-      controller.close();
+      unawaited(controller.close());
     }
     _completers.clear();
     _streamControllers.clear();
     _tokenToRequestIds.clear();
+
+    if (proc == null) return;
+    try {
+      proc.stdin.writeln(jsonEncode({'method': 'exit', 'args': <String, dynamic>{}}));
+      await proc.stdin.flush();
+      await proc.stdin.close();
+    } catch (_) {}
+
+    var exited = false;
+    try {
+      await proc.exitCode.timeout(const Duration(milliseconds: 500));
+      exited = true;
+    } catch (_) {}
+
+    if (!exited) {
+      try {
+        proc.kill();
+      } catch (_) {}
+      try {
+        await proc.exitCode.timeout(const Duration(seconds: 2));
+        exited = true;
+      } catch (_) {}
+    }
+
+    if (!exited && !Platform.isWindows) {
+      try {
+        proc.kill(ProcessSignal.sigkill);
+      } catch (_) {}
+      try {
+        await proc.exitCode.timeout(const Duration(seconds: 1));
+      } catch (_) {}
+    }
   }
 
   Future<bool> cancelRequest(String id) async {

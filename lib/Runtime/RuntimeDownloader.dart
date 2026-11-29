@@ -3,6 +3,7 @@ import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:archive/archive_io.dart';
 import '../AnymeXBridge.dart';
+import 'Bridge/BridgeDispatcher.dart';
 import 'RuntimePaths.dart';
 import 'RuntimeController.dart';
 
@@ -96,6 +97,18 @@ class RuntimeDownloader {
     }
   }
 
+  static Future<void> applyPendingBridgeUpdate(String bridgePath) async {
+    final pendingFile = File('$bridgePath.pending');
+    if (!await pendingFile.exists()) return;
+    try {
+      if (await isValidZip(pendingFile, minBytes: 1024)) {
+        await RuntimeDownloader()._replaceTargetFile(pendingFile, bridgePath);
+      } else {
+        await pendingFile.delete();
+      }
+    } catch (_) {}
+  }
+
   Future<void> setupRuntime({String? customUrl, bool force = false, String? localApkPath}) async {
     final controller = RuntimeController.it;
     if (controller.isDownloading.value) return;
@@ -112,18 +125,35 @@ class RuntimeDownloader {
       final dex2jarPath = await _paths.dex2jarPath;
 
       final bool isDesktop = !Platform.isAndroid && !Platform.isIOS;
+      final bool wasBridgeRunning = isDesktop && BridgeDispatcher().isInitialized;
 
+      var isBridgeInvalid = false;
       if (localApkPath == null && await bridgeFile.exists()) {
         final isValid = await isValidZip(bridgeFile, minBytes: Platform.isAndroid ? 5 * 1024 * 1024 : 1024);
         if (!isValid) {
+          isBridgeInvalid = true;
           try {
+            if (isDesktop && BridgeDispatcher().isInitialized) {
+              await BridgeDispatcher().disposeAsync();
+            }
             await bridgeFile.delete();
-          } catch (_) {}
+          } catch (_) {
+            if (Platform.isWindows) {
+              await _releaseWindowsJarLocks(bridgeFile.path);
+              try {
+                await bridgeFile.delete();
+              } catch (_) {}
+            }
+          }
         }
       }
 
+      if (isDesktop && !force && !isBridgeInvalid) {
+        await applyPendingBridgeUpdate(bridgeFile.path);
+      }
+
       bool needsBridge =
-          (localApkPath == null) && (force || !await bridgeFile.exists());
+          (localApkPath == null) && (force || isBridgeInvalid || !await bridgeFile.exists());
       bool needsJre = isDesktop && !await jreDir.exists();
       bool needsDex2jar = isDesktop && !File(dex2jarPath).existsSync();
 
@@ -207,6 +237,11 @@ class RuntimeDownloader {
       if (Platform.isAndroid) {
         isLoaded = await AnymeXRuntimeBridge.loadAnymeXRuntimeHost(localApkPath ?? bridgeFile.path);
       } else {
+        if (wasBridgeRunning &&
+            await bridgeFile.exists() &&
+            !await File('${bridgeFile.path}.pending').exists()) {
+          await BridgeDispatcher().initialize(bridgeFile.path);
+        }
         isLoaded = true;
       }
 
@@ -245,12 +280,15 @@ class RuntimeDownloader {
 
     final totalSize = response.contentLength ?? 0;
     var downloaded = 0;
-    final tempPath = "$savePath.tmp";
-    final tempFile = File(tempPath);
+    var tempPath = "$savePath.tmp";
+    var tempFile = File(tempPath);
     if (await tempFile.exists()) {
       try {
         await tempFile.delete();
-      } catch (_) {}
+      } catch (_) {
+        tempPath = "$savePath.${DateTime.now().microsecondsSinceEpoch}.tmp";
+        tempFile = File(tempPath);
+      }
     }
     final sink = tempFile.openWrite();
 
@@ -281,13 +319,7 @@ class RuntimeDownloader {
         }
       }
 
-      final targetFile = File(savePath);
-      if (await targetFile.exists()) {
-        try {
-          await targetFile.delete();
-        } catch (_) {}
-      }
-      await tempFile.rename(savePath);
+      await _replaceTargetFile(tempFile, savePath);
     } catch (e) {
       try {
         await sink.close();
@@ -299,6 +331,70 @@ class RuntimeDownloader {
       }
       rethrow;
     }
+  }
+
+  Future<void> _releaseWindowsJarLocks(String jarPath) async {
+    if (!Platform.isWindows) return;
+    try {
+      final toolsDir = p.dirname(jarPath);
+      final jarName = p.basename(jarPath);
+      await Process.run(
+        'powershell',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          r"$dir = $env:ANYMEX_LOCK_DIR; $name = $env:ANYMEX_LOCK_NAME; "
+              r"Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | "
+              r"Where-Object { $_.Name -ieq 'java.exe' -and $_.CommandLine -and $_.CommandLine.IndexOf($dir, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 -and $_.CommandLine.IndexOf($name, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 } | "
+              r"ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
+        ],
+        environment: {
+          'ANYMEX_LOCK_DIR': toolsDir,
+          'ANYMEX_LOCK_NAME': jarName,
+        },
+      ).timeout(const Duration(seconds: 5));
+    } catch (_) {}
+  }
+
+  Future<void> _replaceTargetFile(File tempFile, String savePath) async {
+    final isDesktopJar = !Platform.isAndroid && !Platform.isIOS && savePath.endsWith('.jar');
+    if (isDesktopJar && BridgeDispatcher().isInitialized) {
+      await BridgeDispatcher().disposeAsync();
+    }
+
+    FileSystemException? lastError;
+    for (var attempt = 0; attempt < 4; attempt++) {
+      if (attempt > 0) {
+        await Future.delayed(Duration(milliseconds: 150 * attempt));
+      }
+      try {
+        final targetFile = File(savePath);
+        if (await targetFile.exists()) {
+          await targetFile.delete();
+        }
+        await tempFile.rename(savePath);
+        return;
+      } on FileSystemException catch (e) {
+        lastError = e;
+        if (attempt == 0 && Platform.isWindows && isDesktopJar) {
+          await _releaseWindowsJarLocks(savePath);
+        }
+      }
+    }
+
+    if (Platform.isWindows && isDesktopJar && await File(savePath).exists()) {
+      final pendingFile = File('$savePath.pending');
+      if (await pendingFile.exists()) {
+        try {
+          await pendingFile.delete();
+        } catch (_) {}
+      }
+      await tempFile.rename(pendingFile.path);
+      return;
+    }
+
+    throw lastError!;
   }
 
   Future<void> _extractArchive(String archivePath, String targetDir) async {

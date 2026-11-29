@@ -12,6 +12,8 @@ class BridgeDispatcher {
 
   BridgeType get mode => BridgeType.sidecar;
 
+  bool get isInitialized => !Platform.isIOS && SidecarBridge().isInitialized;
+
   void setMode(BridgeType mode) {}
 
   Future<void> initialize(String bridgeJarPath) async {
@@ -70,5 +72,13 @@ class BridgeDispatcher {
       return;
     }
     SidecarBridge().dispose();
+  }
+
+  Future<void> disposeAsync() async {
+    if (Platform.isIOS) {
+      EmbeddedJvmBridge().dispose();
+      return;
+    }
+    await SidecarBridge().disposeAsync();
   }
 }

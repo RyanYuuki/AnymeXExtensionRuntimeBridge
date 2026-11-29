@@ -151,6 +151,10 @@ class AnymeXRuntimeBridge {
         : await paths.bridgePath;
 
     final bridgeFile = File(bridgePath);
+    if (!Platform.isAndroid && !Platform.isIOS) {
+      await RuntimeDownloader.applyPendingBridgeUpdate(bridgePath);
+    }
+
     bool exists = await bridgeFile.exists();
 
     if (Platform.isAndroid && exists) {
