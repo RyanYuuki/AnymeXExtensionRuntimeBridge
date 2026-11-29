@@ -22,6 +22,7 @@ export './Runtime/Bridge/SidecarBridge.dart';
 export './Runtime/Bridge/BridgeDispatcher.dart';
 export './Runtime/DesktopExtensionBase.dart';
 export './Runtime/RuntimeController.dart';
+export './Runtime/RuntimeDownloader.dart' show BridgeChannelMetadata;
 export './Runtime/RuntimePaths.dart';
 export './Services/Kotatsu/Models/Source.dart';
 export './Services/Kotatsu/KotatsuExtensions.dart';

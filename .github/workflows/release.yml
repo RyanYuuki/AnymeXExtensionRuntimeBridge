@@ -1,0 +1,158 @@
+name: Release Bridge
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release tag/version (e.g. v2.8.0)"
+        required: true
+        type: string
+      channel:
+        description: "Target release channel in metadata.json"
+        required: true
+        default: "beta"
+        type: choice
+        options:
+          - beta
+          - stable
+          - both
+      release_title:
+        description: "Optional release title (defaults to version)"
+        required: false
+        type: string
+      changelog:
+        description: "Optional custom changelog (leave empty to auto-generate commits from last tag)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Gradle caching
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build Android Runtime Host APK
+        run: |
+          chmod +x RuntimeBridges/Android/gradlew
+          cd RuntimeBridges/Android
+          ./gradlew assembleRelease --no-daemon
+          mkdir -p ../../outputs
+          cp -f app/build/outputs/apk/release/app-release.apk ../../outputs/anymex_runtime_host.apk
+
+      - name: Build Desktop Bridge JAR
+        run: |
+          chmod +x RuntimeBridges/Desktop/gradlew
+          cd RuntimeBridges/Desktop
+          ./gradlew shadowJar --no-daemon
+          mkdir -p ../../outputs
+          cp -f build/libs/desktop_bridge.jar ../../outputs/anymex_desktop_runtime.jar
+
+      - name: Generate Release Changelog
+        env:
+          CUSTOM_CHANGELOG: ${{ inputs.changelog }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+        run: |
+          if [ -n "$CUSTOM_CHANGELOG" ]; then
+            printf '%s\n' "$CUSTOM_CHANGELOG" > RELEASE_NOTES.md
+          else
+            TARGET_CHANNEL="$INPUT_CHANNEL"
+            if [ "$TARGET_CHANNEL" = "both" ]; then
+              TARGET_CHANNEL="stable"
+            fi
+            PREV_TAG=$(jq -r --arg ch "$TARGET_CHANNEL" '.[$ch].version // empty' metadata.json 2>/dev/null || true)
+            if [ -z "$PREV_TAG" ] || ! git rev-parse "$PREV_TAG" >/dev/null 2>&1; then
+              PREV_TAG=$(git describe --tags --abbrev=0 2>/dev/null || true)
+            fi
+
+            {
+              echo "## What's Changed"
+              echo ""
+              if [ -n "$PREV_TAG" ] && git rev-parse "$PREV_TAG" >/dev/null 2>&1; then
+                COMMITS=$(git log "${PREV_TAG}..HEAD" --pretty=format:"- %s (%h)" --no-merges)
+                if [ -n "$COMMITS" ]; then
+                  printf '%s\n' "$COMMITS"
+                else
+                  echo "- No code changes since $PREV_TAG."
+                fi
+                echo ""
+                echo "**Full Changelog**: https://github.com/${{ github.repository }}/compare/${PREV_TAG}...${INPUT_VERSION}"
+              else
+                git log -n 20 --pretty=format:"- %s (%h)" --no-merges
+                echo ""
+              fi
+            } > RELEASE_NOTES.md
+          fi
+          cat RELEASE_NOTES.md
+
+      - name: Update metadata.json
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          INPUT_TITLE: ${{ inputs.release_title }}
+        run: |
+          TITLE="${INPUT_TITLE:-$INPUT_VERSION}"
+          APK_URL="https://github.com/${{ github.repository }}/releases/download/${INPUT_VERSION}/anymex_runtime_host.apk"
+          JAR_URL="https://github.com/${{ github.repository }}/releases/download/${INPUT_VERSION}/anymex_desktop_runtime.jar"
+
+          update_channel() {
+            local ch="$1"
+            jq --arg ch "$ch" \
+               --arg ver "$INPUT_VERSION" \
+               --arg title "$TITLE" \
+               --arg apk "$APK_URL" \
+               --arg jar "$JAR_URL" \
+               '.[$ch] = {version: $ver, title: $title, apkUrl: $apk, jarUrl: $jar}' \
+               metadata.json > metadata.json.tmp && mv metadata.json.tmp metadata.json
+          }
+
+          if [ "$INPUT_CHANNEL" = "both" ]; then
+            update_channel "beta"
+            update_channel "stable"
+          else
+            update_channel "$INPUT_CHANNEL"
+          fi
+
+          cat metadata.json
+
+      - name: Commit updated metadata.json
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add metadata.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(release): update metadata.json for ${INPUT_VERSION} (${INPUT_CHANNEL})"
+            git push origin "HEAD:${{ github.ref_name }}"
+          else
+            echo "metadata.json unchanged, skipping commit."
+          fi
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.version }}
+          name: ${{ inputs.release_title || inputs.version }}
+          body_path: RELEASE_NOTES.md
+          prerelease: ${{ inputs.channel == 'beta' }}
+          make_latest: ${{ inputs.channel != 'beta' && 'true' || 'false' }}
+          files: |
+            outputs/anymex_runtime_host.apk
+            outputs/anymex_desktop_runtime.jar

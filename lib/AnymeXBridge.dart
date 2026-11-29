@@ -104,14 +104,24 @@ class AnymeXRuntimeBridge {
   /// This handles downloading, tracking progress, and initialization.
   /// Set [force] to true to re-download the Bridge JAR/APK (useful for updates).
   /// Note: The JRE is only downloaded if missing, regardless of [force].
-  static Future<void> setupRuntime(
-      {String? customDownloadUrl,
-      bool force = false,
-      String? localApkPath}) async {
+  static Future<BridgeChannelMetadata?> fetchChannelMetadata({bool isBeta = false}) {
+    return RuntimeDownloader().fetchChannelMetadata(isBeta: isBeta);
+  }
+
+  static Future<void> setupRuntime({
+    String? customDownloadUrl,
+    bool force = false,
+    String? localApkPath,
+    bool isBeta = false,
+  }) async {
     if (!isSupportedPlatform) return;
     await _initPathsAndLoadMetadata();
     await RuntimeDownloader().setupRuntime(
-        customUrl: customDownloadUrl, force: force, localApkPath: localApkPath);
+      customUrl: customDownloadUrl,
+      force: force,
+      localApkPath: localApkPath,
+      isBeta: isBeta,
+    );
   }
 
   /// Explicitly sets and loads a custom local APK.

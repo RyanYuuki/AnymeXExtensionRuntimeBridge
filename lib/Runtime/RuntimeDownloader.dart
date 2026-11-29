@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
@@ -7,6 +8,48 @@ import 'Bridge/BridgeDispatcher.dart';
 import 'RuntimePaths.dart';
 import 'RuntimeController.dart';
 
+class BridgeChannelMetadata {
+  final String channel;
+  final String version;
+  final String title;
+  final String apkUrl;
+  final String jarUrl;
+
+  const BridgeChannelMetadata({
+    required this.channel,
+    required this.version,
+    required this.title,
+    required this.apkUrl,
+    required this.jarUrl,
+  });
+
+  factory BridgeChannelMetadata.fromJson(String channel, Map<String, dynamic> json) {
+    final version = (json['version'] as String? ?? json['tag'] as String? ?? '').trim();
+    final title = (json['title'] as String? ?? '').trim();
+    final rawApkUrl = (json['apkUrl'] as String? ?? '').trim();
+    final rawJarUrl = (json['jarUrl'] as String? ?? '').trim();
+
+    final apkUrl = rawApkUrl.isNotEmpty
+        ? rawApkUrl
+        : (version.isNotEmpty
+            ? 'https://github.com/RyanYuuki/AnymeXExtensionRuntimeBridge/releases/download/$version/anymex_runtime_host.apk'
+            : RuntimeDownloader.androidApkUrl);
+    final jarUrl = rawJarUrl.isNotEmpty
+        ? rawJarUrl
+        : (version.isNotEmpty
+            ? 'https://github.com/RyanYuuki/AnymeXExtensionRuntimeBridge/releases/download/$version/anymex_desktop_runtime.jar'
+            : RuntimeDownloader.desktopJarUrl);
+
+    return BridgeChannelMetadata(
+      channel: channel,
+      version: version,
+      title: title.isNotEmpty ? title : version,
+      apkUrl: apkUrl,
+      jarUrl: jarUrl,
+    );
+  }
+}
+
 class RuntimeDownloader {
   static final RuntimeDownloader _instance = RuntimeDownloader._internal();
   factory RuntimeDownloader() => _instance;
@@ -15,12 +58,39 @@ class RuntimeDownloader {
   final _paths = RuntimePaths();
   final _client = http.Client();
 
+  static const String metadataJsonUrl =
+      "https://raw.githubusercontent.com/RyanYuuki/AnymeXExtensionRuntimeBridge/main/metadata.json";
   static const String androidApkUrl =
       "https://github.com/RyanYuuki/AnymeXExtensionRuntimeBridge/releases/latest/download/anymex_runtime_host.apk";
   static const String desktopJarUrl =
       "https://github.com/RyanYuuki/AnymeXExtensionRuntimeBridge/releases/latest/download/anymex_desktop_runtime.jar";
   static const String dex2jarUrl =
       "https://github.com/pxb1988/dex2jar/releases/download/v2.4/dex-tools-v2.4.zip";
+
+  Future<BridgeChannelMetadata?> fetchChannelMetadata({bool isBeta = false}) async {
+    try {
+      final response = await _client
+          .get(Uri.parse(metadataJsonUrl))
+          .timeout(const Duration(seconds: 15));
+      if (response.statusCode != 200) return null;
+
+      final decoded = jsonDecode(response.body);
+      if (decoded is! Map) return null;
+      final root = Map<String, dynamic>.from(decoded);
+      final channelKey = isBeta ? 'beta' : 'stable';
+      final rawChannel = root[channelKey] ?? root['stable'];
+      if (rawChannel is! Map) return null;
+
+      final metadata = BridgeChannelMetadata.fromJson(
+        channelKey,
+        Map<String, dynamic>.from(rawChannel),
+      );
+      if (metadata.version.isEmpty) return null;
+      return metadata;
+    } catch (_) {
+      return null;
+    }
+  }
 
   static String get _jreUrl {
     if (Platform.isWindows) {
@@ -109,7 +179,12 @@ class RuntimeDownloader {
     } catch (_) {}
   }
 
-  Future<void> setupRuntime({String? customUrl, bool force = false, String? localApkPath}) async {
+  Future<void> setupRuntime({
+    String? customUrl,
+    bool force = false,
+    String? localApkPath,
+    bool isBeta = false,
+  }) async {
     final controller = RuntimeController.it;
     if (controller.isDownloading.value) return;
 
@@ -161,9 +236,16 @@ class RuntimeDownloader {
           (needsBridge ? 1 : 0) + (needsJre ? 1 : 0) + (needsDex2jar ? 1 : 0);
       int currentFileIndex = 0;
 
+      BridgeChannelMetadata? channelMetadata;
       if (needsBridge) {
         currentFileIndex++;
-        final downloadUrl = customUrl ?? (Platform.isAndroid ? androidApkUrl : desktopJarUrl);
+        if (customUrl == null) {
+          channelMetadata = await fetchChannelMetadata(isBeta: isBeta);
+        }
+        final downloadUrl = customUrl ??
+            (Platform.isAndroid
+                ? (channelMetadata?.apkUrl ?? androidApkUrl)
+                : (channelMetadata?.jarUrl ?? desktopJarUrl));
         final label = Platform.isAndroid ? "Runtime APK" : "Bridge JAR";
         final stepPrefix = totalFiles > 1 ? "($currentFileIndex/$totalFiles) " : "";
         await _downloadFile(downloadUrl, bridgeFile.path, "$stepPrefix$label");
@@ -246,6 +328,12 @@ class RuntimeDownloader {
       }
 
       if (isLoaded) {
+        if (channelMetadata != null && channelMetadata.version.isNotEmpty) {
+          AnymeXRuntimeBridge.setInstalledRelease(
+            channelMetadata.version,
+            channelMetadata.title,
+          );
+        }
         controller.updateStatus("Ready.");
         controller.setReady(true);
       } else {

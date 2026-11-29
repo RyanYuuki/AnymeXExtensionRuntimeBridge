@@ -1,9 +1,14 @@
 @echo off
 setlocal enabledelayedexpansion
 
+if not exist "%USERPROFILE%\.gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2" goto skip_jdk21
+set "JAVA_HOME=%USERPROFILE%\.gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2"
+set "PATH=%JAVA_HOME%\bin;%PATH%"
+:skip_jdk21
+
 set "SCRIPT_DIR=%~dp0"
 if "%SCRIPT_DIR:~-1%"=="\" set "SCRIPT_DIR=%SCRIPT_DIR:~0,-1%"
-set "OUTPUT_DIR=%SCRIPT_DIR%\output"
+set "OUTPUT_DIR=%SCRIPT_DIR%\outputs"
 set "DESKTOP_DEST_DIR=%USERPROFILE%\Documents\AnymeX\Tools"
 set "DESKTOP_DEST_FILE=anymex_desktop_runtime.jar"
 
@@ -41,54 +46,64 @@ echo [ERROR] Invalid choice: '%CHOICE%'
 goto usage
 
 :handle_target
-if /i "%TARGET%"=="android" (
-    call :build_android
-    goto finish
-)
-if /i "%TARGET%"=="desktop" (
-    call :build_desktop
-    goto finish
-)
-if /i "%TARGET%"=="both" (
-    call :build_android
-    call :build_desktop
-    goto finish
-)
-if /i "%TARGET%"=="push-android" (
-    call :push_android
-    goto finish
-)
-if /i "%TARGET%"=="push-desktop" (
-    call :push_desktop
-    goto finish
-)
-if /i "%TARGET%"=="push-both" (
-    call :push_android
-    call :push_desktop
-    goto finish
-)
-if /i "%TARGET%"=="clean-android" (
-    call :clean_android
-    call :build_android
-    goto finish
-)
-if /i "%TARGET%"=="clean-desktop" (
-    call :clean_desktop
-    call :build_desktop
-    goto finish
-)
-if /i "%TARGET%"=="clean-both" (
-    call :clean_android
-    call :clean_desktop
-    call :build_android
-    call :build_desktop
-    goto finish
-)
+if /i "%TARGET%"=="android" goto do_android
+if /i "%TARGET%"=="desktop" goto do_desktop
+if /i "%TARGET%"=="both" goto do_both
+if /i "%TARGET%"=="push-android" goto do_push_android
+if /i "%TARGET%"=="push-desktop" goto do_push_desktop
+if /i "%TARGET%"=="push-both" goto do_push_both
+if /i "%TARGET%"=="clean-android" goto do_clean_android
+if /i "%TARGET%"=="clean-desktop" goto do_clean_desktop
+if /i "%TARGET%"=="clean-both" goto do_clean_both
 if /i "%TARGET%"=="help" goto usage
 if /i "%TARGET%"=="-h" goto usage
 if /i "%TARGET%"=="--help" goto usage
 
 echo [ERROR] Unknown target: '%TARGET%'
+goto usage
+
+:do_android
+call :build_android
+goto finish
+
+:do_desktop
+call :build_desktop
+goto finish
+
+:do_both
+call :build_android
+call :build_desktop
+goto finish
+
+:do_push_android
+call :push_android
+goto finish
+
+:do_push_desktop
+call :push_desktop
+goto finish
+
+:do_push_both
+call :push_android
+call :push_desktop
+goto finish
+
+:do_clean_android
+call :clean_android
+call :build_android
+goto finish
+
+:do_clean_desktop
+call :clean_desktop
+call :build_desktop
+goto finish
+
+:do_clean_both
+call :clean_android
+call :clean_desktop
+call :build_android
+call :build_desktop
+goto finish
 
 :usage
 echo.
@@ -194,7 +209,6 @@ copy /y "!APK_PATH!" "!FINAL_APK!" >nul
 
 if not exist "%OUTPUT_DIR%" mkdir "%OUTPUT_DIR%"
 copy /y "!FINAL_APK!" "%OUTPUT_DIR%\anymex_runtime_host.apk" >nul
-copy /y "!FINAL_APK!" "%SCRIPT_DIR%\outputs\anymex_runtime_host.apk" >nul 2>nul
 echo [COPY] Copied APK to %OUTPUT_DIR%\anymex_runtime_host.apk
 
 adb version >nul 2>&1
@@ -243,7 +257,6 @@ echo [JAR] Found: !JAR_PATH!
 
 if not exist "%OUTPUT_DIR%" mkdir "%OUTPUT_DIR%"
 copy /y "!JAR_PATH!" "%OUTPUT_DIR%\anymex_desktop_runtime.jar" >nul
-copy /y "!JAR_PATH!" "%SCRIPT_DIR%\outputs\anymex_desktop_runtime.jar" >nul 2>nul
 echo [COPY] Copied to %OUTPUT_DIR%\anymex_desktop_runtime.jar
 
 if not exist "%DESKTOP_DEST_DIR%" mkdir "%DESKTOP_DEST_DIR%"
