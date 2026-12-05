@@ -886,10 +886,7 @@ class AnymexExtensionRuntimeBridgePlugin : FlutterPlugin, ActivityAware {
             try {
                 when (call.method) {
                     "getInstalledNovelExtensions" -> {
-                        val path = call.arguments as? String?
-                        val res = call("getInstalledMangaExtensions", ctx, path) as? List<*>
-                        val jsonString = if (res != null) org.json.JSONArray(res).toString() else "[]"
-                        withContext(Dispatchers.Main) { result.success(jsonString) }
+                        withContext(Dispatchers.Main) { result.success("[]") }
                     }
                     "uninstallExtension" -> {
                         withContext(Dispatchers.Main) { result.success(true) }

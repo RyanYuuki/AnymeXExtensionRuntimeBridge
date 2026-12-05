@@ -124,8 +124,17 @@ class AnymeXRuntimeBridge {
     );
   }
 
-  /// Explicitly sets and loads a custom local APK.
-  /// This path is persisted and will be used automatically on future app restarts.
+  static Future<String> _persistLocalApk(String sourcePath) async {
+    final targetPath = await RuntimePaths().bridgePath;
+    if (sourcePath == targetPath) return targetPath;
+    final targetFile = File(targetPath);
+    if (!await targetFile.parent.exists()) {
+      await targetFile.parent.create(recursive: true);
+    }
+    await File(sourcePath).copy(targetPath);
+    return targetPath;
+  }
+
   static Future<bool> useLocalApk(String path) async {
     if (!Platform.isAndroid) return false;
     final exists = await File(path).exists();
@@ -134,13 +143,20 @@ class AnymeXRuntimeBridge {
       return false;
     }
 
+    String targetPath = path;
     try {
-      setVal('runtime_host_path', path);
+      targetPath = await _persistLocalApk(path);
+    } catch (e) {
+      Logger.log('Failed to persist local runtime APK: $e');
+    }
+
+    try {
+      setVal('runtime_host_path', targetPath);
     } catch (e) {
       Logger.log('Failed to save runtime host APK path to KvStore: $e');
     }
 
-    return await loadAnymeXRuntimeHost(path);
+    return await loadAnymeXRuntimeHost(targetPath);
   }
 
   /// Checks if the runtime files already exist and initializes the bridge if they do.
@@ -156,9 +172,21 @@ class AnymeXRuntimeBridge {
       savedPath = getVal<String>('runtime_host_path');
     } catch (_) {}
 
-    final bridgePath = (savedPath != null && await File(savedPath).exists())
+    final defaultBridgePath = await paths.bridgePath;
+    var bridgePath = (savedPath != null && await File(savedPath).exists())
         ? savedPath
-        : await paths.bridgePath;
+        : defaultBridgePath;
+
+    if (Platform.isAndroid &&
+        bridgePath != defaultBridgePath &&
+        bridgePath.contains('/cache/')) {
+      try {
+        bridgePath = await _persistLocalApk(bridgePath);
+        setVal('runtime_host_path', bridgePath);
+      } catch (e) {
+        Logger.log('Failed to migrate cached runtime APK: $e');
+      }
+    }
 
     final bridgeFile = File(bridgePath);
     if (!Platform.isAndroid && !Platform.isIOS) {

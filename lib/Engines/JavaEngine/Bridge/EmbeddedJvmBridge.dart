@@ -23,6 +23,7 @@ class EmbeddedJvmBridge {
   bool _loaded = false;
 
   static const _crashWindow = Duration(days: 3);
+  static const _maxStartAttempts = 2;
   static const _reportLines = 300;
 
   bool get isLoaded => _loaded;
@@ -93,28 +94,41 @@ class EmbeddedJvmBridge {
     final logDirectory = await _prepareLogDirectory();
 
     final flag = await _crashFlag();
+    var attempt = 1;
     if (await flag.exists()) {
-      final started = DateTime.tryParse(await flag.readAsString());
+      final raw = (await flag.readAsString()).trim();
+      final parts = raw.split('|');
+      final previousAttempt = parts.length == 2 ? (int.tryParse(parts[0]) ?? 1) : 1;
+      final started = DateTime.tryParse(parts.length == 2 ? parts[1] : raw);
       if (started != null &&
           DateTime.now().difference(started) < _crashWindow) {
-        if (logDirectory != null) {
-          Logger.log(
-            '[JVM] The last start closed the app. Its final log lines:\n'
-            '${await _tail(File('$logDirectory/jvm.previous.log'), _reportLines)}',
-            show: true,
+        if (previousAttempt >= _maxStartAttempts) {
+          if (logDirectory != null) {
+            Logger.log(
+              '[JVM] The last start closed the app. Its final log lines:\n'
+              '${await _tail(File('$logDirectory/jvm.previous.log'), _reportLines)}',
+              show: true,
+            );
+          }
+          throw Exception(
+            'The embedded Java runtime closed the app the last time it started '
+            'on this device, so it is turned off. Java based sources are '
+            'unavailable here.',
           );
         }
-        throw Exception(
-          'The embedded Java runtime closed the app the last time it started '
-          'on this device, so it is turned off. Java based sources are '
-          'unavailable here.',
+        attempt = previousAttempt + 1;
+        Logger.log(
+          '[JVM] Previous start did not finish cleanly; retrying (attempt $attempt/$_maxStartAttempts)',
         );
       }
     }
 
     final watch = Stopwatch()..start();
     Logger.log('[JVM] Starting the embedded Java runtime');
-    await flag.writeAsString(DateTime.now().toIso8601String(), flush: true);
+    await flag.writeAsString(
+      '$attempt|${DateTime.now().toIso8601String()}',
+      flush: true,
+    );
     try {
       await _channel.invokeMethod<void>('start', {
         if (logDirectory != null) 'logDirectory': logDirectory,

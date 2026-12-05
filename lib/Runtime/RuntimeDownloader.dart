@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:archive/archive_io.dart';
 import '../AnymeXBridge.dart';
+import '../Engines/JavaEngine/Bridge/EmbeddedJvmBridge.dart';
 import 'Bridge/BridgeDispatcher.dart';
 import 'RuntimePaths.dart';
 import 'RuntimeController.dart';
@@ -202,6 +203,10 @@ class RuntimeDownloader {
       final bool isDesktop = !Platform.isAndroid && !Platform.isIOS;
       final bool wasBridgeRunning = isDesktop && BridgeDispatcher().isInitialized;
 
+      if (Platform.isIOS && force) {
+        await EmbeddedJvmBridge.clearCrashFlag();
+      }
+
       var isBridgeInvalid = false;
       if (localApkPath == null && await bridgeFile.exists()) {
         final isValid = await isValidZip(bridgeFile, minBytes: Platform.isAndroid ? 5 * 1024 * 1024 : 1024);
@@ -317,7 +322,17 @@ class RuntimeDownloader {
       bool isLoaded;
 
       if (Platform.isAndroid) {
-        isLoaded = await AnymeXRuntimeBridge.loadAnymeXRuntimeHost(localApkPath ?? bridgeFile.path);
+        var hostApkPath = bridgeFile.path;
+        if (localApkPath != null) {
+          if (localApkPath != bridgeFile.path) {
+            if (!await bridgeFile.parent.exists()) {
+              await bridgeFile.parent.create(recursive: true);
+            }
+            await File(localApkPath).copy(bridgeFile.path);
+          }
+          hostApkPath = bridgeFile.path;
+        }
+        isLoaded = await AnymeXRuntimeBridge.loadAnymeXRuntimeHost(hostApkPath);
       } else {
         if (wasBridgeRunning &&
             await bridgeFile.exists() &&
