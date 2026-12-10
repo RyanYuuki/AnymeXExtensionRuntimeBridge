@@ -116,7 +116,7 @@ globalThis['$moduleName'] = __exports;
       if (typeof fn !== "function")
         throw new Error("Method '$method' not found");
 
-      const args = JSON.parse('$encodedParams');
+      const args = $encodedParams;
       return await fn(...args);
     })()
     ''';
