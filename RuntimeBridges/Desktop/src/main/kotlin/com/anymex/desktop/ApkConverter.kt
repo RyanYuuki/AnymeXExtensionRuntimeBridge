@@ -27,6 +27,11 @@ object ApkConverter {
             val outFile = File(outJarPath)
             outFile.parentFile?.mkdirs()
             bundleAssetsAndMetadata(apkFile, tempJar, outFile, meta)
+            try {
+                JarFixer.fixStackmapFrames(outFile)
+            } catch (e: Throwable) {
+                System.err.println("[ApkConverter] JarFixer warning: ${e.message}")
+            }
 
             System.err.println("[ApkConverter] Converted & bytecode-fixed ${apkFile.name} → ${outFile.name}")
         } finally {

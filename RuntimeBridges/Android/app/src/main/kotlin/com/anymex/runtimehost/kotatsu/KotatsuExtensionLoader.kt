@@ -131,6 +131,7 @@ object KotatsuExtensionLoader {
     object AndroidMangaLoaderContext : MangaLoaderContext() {
         override val httpClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
+                .dns(eu.kanade.tachiyomi.network.BridgeDns)
                 .cookieJar(cookieJar)
                 .addInterceptor { chain ->
                     val request = chain.request()

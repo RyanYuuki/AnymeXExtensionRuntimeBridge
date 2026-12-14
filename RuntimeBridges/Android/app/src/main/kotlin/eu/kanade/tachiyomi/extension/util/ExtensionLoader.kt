@@ -192,7 +192,7 @@ internal object ExtensionLoader {
             appInfo.metaData.getInt("${ANIME_PACKAGE}${XX_METADATA_HAS_CHANGELOG}", 0) == 1
 
         val classLoader = try{
-            PathClassLoader(appInfo.sourceDir, null, ExtensionLoader::class.java.classLoader!!)
+            PathClassLoader(appInfo.sourceDir, appInfo.nativeLibraryDir, ExtensionLoader::class.java.classLoader!!)
         } catch (e: Throwable) {
             Logger.log("Error creating class loader for $pkgName: ${e.message}", LogLevel.ERROR)
             return AnimeLoadResult.Error
@@ -295,7 +295,7 @@ internal object ExtensionLoader {
         }
 
         val classLoader = try{
-            ChildFirstPathClassLoader(appInfo.sourceDir, null, ExtensionLoader::class.java.classLoader!!)
+            ChildFirstPathClassLoader(appInfo.sourceDir, appInfo.nativeLibraryDir, ExtensionLoader::class.java.classLoader!!)
         } catch (e: Throwable) {
             Logger.log("Extension load error: $extName - ${e.message}", LogLevel.ERROR)
             return MangaLoadResult.Error

@@ -3,12 +3,12 @@ package com.lagradost.cloudstream3.plugins
 import kotlin.Throws
 
 abstract class Plugin : BasePlugin() {
-    /**
-     * Called when your Plugin is loaded
-     */
+    companion object {
+        const val `$stable`: Int = 0
+    }
+
     @Throws(Throwable::class)
     open fun load(context: Any? = null) {
-        // If not overridden by an extension then try the cross-platform load()
         load()
     }
 

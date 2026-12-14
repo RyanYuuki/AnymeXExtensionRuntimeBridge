@@ -33,6 +33,8 @@ internal object AnimeExtensionLoader {
     private const val METADATA_NSFW = "tachiyomi.animeextension.nsfw"
     private const val METADATA_HAS_README = "tachiyomi.animeextension.hasReadme"
     private const val METADATA_HAS_CHANGELOG = "tachiyomi.animeextension.hasChangelog"
+    private const val METADATA_NAME = "aniyomix.name"
+    private const val METADATA_EXTENSION_LIB = "aniyomix.extensionLib"
 
     const val LIB_VERSION_MIN = 12
     const val LIB_VERSION_MAX = 17
@@ -120,7 +122,8 @@ internal object AnimeExtensionLoader {
         val appInfo = pkgInfo.applicationInfo!!
         val pkgName = pkgInfo.packageName
 
-        val extName = pkgManager.getApplicationLabel(appInfo).toString().substringAfter("Aniyomi: ")
+        val rawExtName = appInfo.metaData?.getString(METADATA_NAME) ?: pkgManager.getApplicationLabel(appInfo).toString()
+        val extName = rawExtName.substringAfter("Aniyomi: ").substringAfter("AniZen: ")
         val versionName = pkgInfo.versionName
         val versionCode = PackageInfoCompat.getLongVersionCode(pkgInfo)
 
@@ -128,10 +131,9 @@ internal object AnimeExtensionLoader {
             return AnimeLoadResult.Error
         }
 
-        // Validate lib version
-        val libVersion = versionName.substringBeforeLast('.').toDoubleOrNull()
-        if (libVersion == null || libVersion < LIB_VERSION_MIN || libVersion > LIB_VERSION_MAX) {
-
+        val libVersion = appInfo.metaData?.getInt(METADATA_EXTENSION_LIB)?.takeUnless { it == 0 }?.toDouble()
+            ?: versionName.substringBeforeLast('.').toDoubleOrNull()
+        if (libVersion == null || libVersion < LIB_VERSION_MIN || libVersion >= LIB_VERSION_MAX + 1.0) {
             return AnimeLoadResult.Error
         }
 
@@ -148,7 +150,7 @@ internal object AnimeExtensionLoader {
         }
 
         val classLoader = try {
-            ChildFirstPathClassLoader(appInfo.sourceDir, null, AnimeExtensionLoader::class.java.classLoader!!)
+            ChildFirstPathClassLoader(appInfo.sourceDir, appInfo.nativeLibraryDir, AnimeExtensionLoader::class.java.classLoader!!)
         } catch (e: Throwable) {
             Logger.log(
                 "Failed to create class loader for extension $pkgName: ${e.message}\n${e.stackTraceToString()}", LogLevel.ERROR
@@ -184,7 +186,7 @@ internal object AnimeExtensionLoader {
                 }
             } catch (_: LinkageError) {
                 try {
-                    val fallBackClassLoader = PathClassLoader(appInfo.sourceDir, null, AnimeExtensionLoader::class.java.classLoader!!)
+                    val fallBackClassLoader = PathClassLoader(appInfo.sourceDir, appInfo.nativeLibraryDir, AnimeExtensionLoader::class.java.classLoader!!)
                     when (val obj = Class.forName(
                         it,
                         false,

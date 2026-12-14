@@ -28,3 +28,7 @@ doc/api/
 
 test/
 /output
+/build
+build.bat
+build_desktop.sh
+/outputs

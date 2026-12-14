@@ -21,6 +21,7 @@ import com.lagradost.cloudstream3.plugins.PluginManager
 import com.lagradost.cloudstream3.plugins.RepositoryManager
 import com.lagradost.cloudstream3.plugins.AppCompatActivityWrapper
 import com.lagradost.cloudstream3.utils.DataStore
+import eu.kanade.tachiyomi.animesource.model.HttpServer
 import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.tachiyomi.animesource.model.Track
 import eu.kanade.tachiyomi.animesource.model.TimeStamp
@@ -65,7 +66,8 @@ object RuntimeBridge {
     private val csMetadataRegistry = mutableMapOf<String, ProviderMetadata>() 
     private val aniyomiPathRegistry = mutableMapOf<String, String>() 
     private val aniyomiIsAnimeRegistry = mutableMapOf<String, Boolean>() 
-    private val activeRequests = mutableMapOf<String, Job>() 
+    private val activeRequests = mutableMapOf<String, Job>()
+    private val activeHttpServers = java.util.concurrent.ConcurrentHashMap<String, HttpServer>()
 
     private var lastKnownActivity: WeakReference<Any>? = null 
 
@@ -166,8 +168,22 @@ object RuntimeBridge {
             if (cacheDir.exists()) {
                 cacheDir.deleteRecursively()
             }
+            val dnsConfig = settingsMap?.get("dns") as? Map<String, Any?>
+            if (dnsConfig != null) {
+                val mode = dnsConfig["mode"] as? String
+                val url = dnsConfig["url"] as? String
+                val ip = dnsConfig["ip"] as? String
+                eu.kanade.tachiyomi.network.BridgeDns.setDns(mode, url, ip)
+            }
         } catch (_: Exception) {}
         initialized = true
+    }
+
+    @JvmStatic
+    @JvmOverloads
+    fun setDns(mode: String?, url: String? = null, ip: String? = null): Boolean {
+        eu.kanade.tachiyomi.network.BridgeDns.setDns(mode, url, ip)
+        return true
     }
 
     fun cancelRequest(token: String): Boolean {
@@ -551,13 +567,76 @@ object RuntimeBridge {
                 episode_number = (episodeMap["episode_number"] as? Number)?.toFloat() ?: 0f
                 scanlator = episodeMap["scanlator"] as? String
             }
-            m.getVideoList(ep).map { videoToMap(it) }
+            val httpSource = m.getHttpSource() as? AnimeHttpSource
+            m.getVideoList(ep).map { videoToMap(rewriteLocalVideoUrl(sourceId, httpSource, it)) }
         }
         if (token != null) activeRequests[token] = job
         return try {
             runBlocking { job.await() }
         } finally {
             if (token != null) activeRequests.remove(token)
+        }
+    }
+
+    @JvmStatic
+    @JvmOverloads
+    fun aniyomiGetVideoListStream(
+        context: Context,
+        sourceId: String,
+        episodeMap: Map<String, Any?>,
+        onVideoFound: (Map<String, Any?>) -> Unit,
+        parameters: Map<String, Any?>? = null,
+    ) {
+        val token = parameters?.get("token") as? String
+        val extractionJob = kotlinx.coroutines.Job()
+        if (token != null) activeRequests[token] = extractionJob
+
+        try {
+            runBlocking(extractionJob + kotlinx.coroutines.Dispatchers.IO) {
+                val m = media(context, sourceId, true)
+                m.parameters = parameters
+                val rawEpisodeUrl = episodeMap["url"] as? String ?: ""
+                val ep = SEpisode.create().apply {
+                    name = episodeMap["name"] as? String ?: ""
+                    url = normalizeMediaUrl(rawEpisodeUrl, m.baseUrl)
+                    episode_number = (episodeMap["episode_number"] as? Number)?.toFloat() ?: 0f
+                    scanlator = episodeMap["scanlator"] as? String
+                }
+                val httpSource = m.getHttpSource() as? AnimeHttpSource
+                m.getVideoListStream(ep) { video ->
+                    onVideoFound(videoToMap(rewriteLocalVideoUrl(sourceId, httpSource, video)))
+                }
+            }
+        } catch (e: Exception) {
+            if (e !is kotlinx.coroutines.CancellationException) {
+                Log.e("RuntimeBridge", "aniyomiGetVideoListStream error: ${e.message}")
+            }
+        } finally {
+            if (token != null) activeRequests.remove(token)
+        }
+    }
+
+    private fun rewriteLocalVideoUrl(
+        sourceId: String,
+        httpSource: AnimeHttpSource?,
+        video: Video,
+    ): Video {
+        if (!video.usesHttpServer() || httpSource == null) return video
+        val server = synchronized(activeHttpServers) {
+            val existing = activeHttpServers[sourceId] ?: httpSource.server
+            val target = existing ?: httpSource.createHttpServer()?.also {
+                activeHttpServers[sourceId] = it
+            }
+            if (target != null && !target.isRunning()) {
+                target.start()
+            }
+            target
+        } ?: return video
+        val port = server.listeningPort
+        return if (server.isRunning() && port > 0) {
+            video.copyHttpServer(port)
+        } else {
+            video
         }
     }
 
@@ -571,8 +650,8 @@ object RuntimeBridge {
         if (!isAnime) return false
         return try {
             val m = media(context, sourceId, isAnime)
-            val httpSource = m.getHttpSource() as? AnimeHttpSource ?: return false
-            val server = httpSource.server ?: return false
+            val httpSource = m.getHttpSource() as? AnimeHttpSource
+            val server = activeHttpServers.remove(sourceId) ?: httpSource?.server ?: return false
             if (server.isRunning()) {
                 server.stop()
                 Log.d("RuntimeBridge", "Successfully stopped HTTP server for source: $sourceId")
@@ -1023,16 +1102,33 @@ object RuntimeBridge {
         com.lagradost.cloudstream3.MainActivity.activity = act
         com.lagradost.cloudstream3.MainActivity.context = act
 
-        try {
-            val styleClass = Class.forName("com.google.android.material.R\$style")
-            val field = styleClass.getField("Theme_MaterialComponents_DayNight_NoActionBar")
-            val themeId = field.getInt(null)
-            act.setTheme(themeId)
-        } catch (e: Throwable) {
-            Log.e(TAG, "Failed to setTheme programmatically via reflection", e)
+        val hostActivity = resolveActivity(context)
+        val themeTarget = hostActivity ?: act
+        val themePkg = themeTarget.packageName
+        val matId = themeTarget.resources.getIdentifier(
+            "Theme.MaterialComponents.DayNight.NoActionBar",
+            "style",
+            themePkg,
+        )
+        val appCompatId = if (matId != 0) matId else themeTarget.resources.getIdentifier(
+            "Theme.AppCompat.DayNight.NoActionBar",
+            "style",
+            themePkg,
+        )
+        if (appCompatId != 0) {
+            try {
+                themeTarget.setTheme(appCompatId)
+            } catch (e: Throwable) {
+                Log.e(TAG, "Failed to setTheme on host activity", e)
+            }
         }
 
-        openSettingsFn(act)
+        try {
+            openSettingsFn(act)
+        } catch (e: Throwable) {
+            Log.e(TAG, "csOpenSettings failed for $pluginName", e)
+            throw e
+        }
         return true
     }
 

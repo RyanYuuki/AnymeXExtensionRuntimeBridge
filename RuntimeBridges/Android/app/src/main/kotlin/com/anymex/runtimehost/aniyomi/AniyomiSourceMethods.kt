@@ -61,6 +61,10 @@ interface AniyomiSourceMethods {
      */
     suspend fun getVideoList(episode: SEpisode): List<Video>
 
+    suspend fun getVideoListStream(episode: SEpisode, onVideoFound: (Video) -> Unit) {
+        getVideoList(episode).forEach(onVideoFound)
+    }
+
     /**
      * Fetches a list of chapters for a specific manga.
      *

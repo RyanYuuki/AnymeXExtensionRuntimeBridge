@@ -64,6 +64,7 @@ class NetworkHelper(
             maxRequestsPerHost = 32
         }
         val builder = OkHttpClient.Builder()
+            .dns(BridgeDns)
             .dispatcher(dispatcher)
             .connectionPool(okhttp3.ConnectionPool(32, 5, TimeUnit.MINUTES))
             .cookieJar(cookieJar)

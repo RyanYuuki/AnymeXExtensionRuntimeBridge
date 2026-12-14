@@ -183,6 +183,20 @@ object DesktopExtensionLoader {
                 val name = episode.get("name")?.let { if (it.isJsonPrimitive) it.asString else "" } ?: ""
                 AniyomiSourceMethods.fetchVideoList(sourceId, url, name)
             }
+            "getVideoListStream", "aniyomiGetVideoListStream" -> {
+                val sourceId = getSafeString("sourceId")
+                val episode = methodArgs.getAsJsonObject("episode") ?: JsonObject()
+                val url = episode.get("url")?.let { if (it.isJsonPrimitive) it.asString else "" } ?: ""
+                val name = episode.get("name")?.let { if (it.isJsonPrimitive) it.asString else "" } ?: ""
+                if (onPartialResponse == null) {
+                    AniyomiSourceMethods.fetchVideoList(sourceId, url, name)
+                } else {
+                    AniyomiSourceMethods.fetchVideoListStream(sourceId, url, name) { videoJson ->
+                        onPartialResponse.invoke(videoJson)
+                    }
+                    "completed"
+                }
+            }
             "getPageList" -> {
                 val sourceId = getSafeString("sourceId")
                 val episode = methodArgs.getAsJsonObject("episode") ?: JsonObject()
@@ -262,10 +276,14 @@ object DesktopExtensionLoader {
             "csGetVideoListStream" -> {
                 val sourceId = getSafeString("sourceId")
                 val url = methodArgs.get("url")?.let { if (it.isJsonPrimitive) it.asString else "" } ?: ""
-                com.anymex.desktop.cloudstream.CloudStreamExtensionLoader.fetchVideoListStream(sourceId, url) { linkJson ->
-                    onPartialResponse?.invoke(linkJson)
+                if (onPartialResponse == null) {
+                    com.anymex.desktop.cloudstream.CloudStreamExtensionLoader.fetchVideoList(sourceId, url)
+                } else {
+                    com.anymex.desktop.cloudstream.CloudStreamExtensionLoader.fetchVideoListStream(sourceId, url) { linkJson ->
+                        onPartialResponse.invoke(linkJson)
+                    }
+                    "completed"
                 }
-                "completed"
             }
             "kotatsuLoadExtensions" -> {
                 val path = getSafeString("folderPath")
@@ -336,6 +354,18 @@ object DesktopExtensionLoader {
                         System.err.println("[RPC] setUserAgent error: ${e.message}")
                         "{\"error\": \"${e.message}\"}"
                     }
+                }
+            }
+            "setDns" -> {
+                val mode = methodArgs.get("mode")?.let { if (it.isJsonPrimitive) it.asString else null }
+                val url = methodArgs.get("url")?.let { if (it.isJsonPrimitive) it.asString else null }
+                val ip = methodArgs.get("ip")?.let { if (it.isJsonPrimitive) it.asString else null }
+                try {
+                    eu.kanade.tachiyomi.network.BridgeDns.setDns(mode, url, ip)
+                    "ok"
+                } catch (e: Exception) {
+                    System.err.println("[RPC] setDns error: ${e.message}")
+                    "{\"error\": \"${e.message}\"}"
                 }
             }
             "ping" -> "pong"

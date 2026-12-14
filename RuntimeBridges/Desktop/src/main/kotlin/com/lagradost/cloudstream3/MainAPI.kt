@@ -218,9 +218,9 @@ fun List<SearchResponse>.toNewSearchResponseList(hasNext: Boolean? = null) : Sea
     return newSearchResponseList(this, hasNext)
 }
 
-/**Every provider will **not** have try catch built in, so handle exceptions when calling these functions*/
 abstract class MainAPI {
     companion object {
+        const val `$stable`: Int = 0
         var overrideData: HashMap<String, ProvidersInfoJson>? = null
         var settingsForProvider: SettingsJson = SettingsJson()
     }

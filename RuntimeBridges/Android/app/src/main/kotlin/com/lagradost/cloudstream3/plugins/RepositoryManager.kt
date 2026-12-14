@@ -48,9 +48,10 @@ object RepositoryManager {
         )
     )
 
-    private val httpClient = OkHttpClient.Builder().build()
+    private val httpClient = OkHttpClient.Builder()
+        .dns(eu.kanade.tachiyomi.network.BridgeDns)
+        .build()
 
-    // Will convert standard github urls to raw git urls
     fun convertRawGitUrl(url: String): String {
         return url.replace(Regex("""^https?://github\.com/(.*)/blob/(.*)$"""), "https://raw.githubusercontent.com/$1/$2")
     }

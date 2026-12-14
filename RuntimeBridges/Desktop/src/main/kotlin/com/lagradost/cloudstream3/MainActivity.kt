@@ -32,6 +32,7 @@ val app: Requests by lazy {
     }
     
     val client = OkHttpClient.Builder()
+        .dns(eu.kanade.tachiyomi.network.BridgeDns)
         .addInterceptor(logging)
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)

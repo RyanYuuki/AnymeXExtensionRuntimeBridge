@@ -24,7 +24,7 @@ import java.util.jar.JarOutputStream
 
 object JarFixer {
 
-    private const val FIX_MARKER = "META-INF/anymex-jarfixed-v3"
+    private const val FIX_MARKER = "META-INF/anymex-jarfixed-v4"
 
     fun isFixed(jar: File): Boolean = try {
         JarFile(jar).use { jf -> 
@@ -79,6 +79,29 @@ object JarFixer {
             }
             fixBogusInterceptors(classes)
 
+            classes.values.forEach { cn ->
+                cn.methods.forEach { mn ->
+                    val insns = mn.instructions
+                    for (i in 0 until insns.size()) {
+                        val insn = insns[i]
+                        if (insn is MethodInsnNode && insn.opcode == Opcodes.INVOKESPECIAL && insn.name == "<init>") {
+                            if (classes.containsKey(insn.owner + ".class")) {
+                                needInit.add(insn.owner to insn.desc)
+                            }
+                        }
+                    }
+                }
+            }
+
+            classes.values.forEach { cn ->
+                if ((cn.access and Opcodes.ACC_INTERFACE) == 0) {
+                    val hasAnyInit = cn.methods.any { it.name == "<init>" }
+                    if (!hasAnyInit) {
+                        needInit.add(cn.name to "()V")
+                    }
+                }
+            }
+
             var changed = true
             while (changed) {
                 changed = false
@@ -87,25 +110,62 @@ object JarFixer {
                     if (cn.access and Opcodes.ACC_INTERFACE != 0) return@forEach
                     val has = cn.methods.any { it.name == "<init>" && it.desc == desc }
                     if (!has) {
-                        val m = MethodNode(Opcodes.ACC_PUBLIC, "<init>", desc, null, null)
-                        m.instructions.add(VarInsnNode(Opcodes.ALOAD, 0))
-                        var slot = 1
-                        for (t in Type.getArgumentTypes(desc)) {
-                            when (t.sort) {
-                                Type.LONG -> { m.instructions.add(VarInsnNode(Opcodes.LLOAD, slot)); slot += 2 }
-                                Type.DOUBLE -> { m.instructions.add(VarInsnNode(Opcodes.DLOAD, slot)); slot += 2 }
-                                Type.FLOAT -> { m.instructions.add(VarInsnNode(Opcodes.FLOAD, slot)); slot++ }
-                                Type.INT, Type.SHORT, Type.BYTE, Type.CHAR, Type.BOOLEAN -> { m.instructions.add(VarInsnNode(Opcodes.ILOAD, slot)); slot++ }
-                                else -> { m.instructions.add(VarInsnNode(Opcodes.ALOAD, slot)); slot++ }
+                        val superName = cn.superName ?: "java/lang/Object"
+                        val superCn = classes[superName + ".class"]
+                        val superHasExact = superCn?.methods?.any { it.name == "<init>" && it.desc == desc } ?: false
+                        val superHasNoArg = superCn?.methods?.any { it.name == "<init>" && it.desc == "()V" } ?: true
+
+                        val (superDesc, passArgs) = if (superHasExact) {
+                            desc to true
+                        } else if (superCn == null || superHasNoArg) {
+                            "()V" to false
+                        } else {
+                            val anySuperInit = superCn.methods.firstOrNull { it.name == "<init>" }
+                            if (anySuperInit != null) {
+                                anySuperInit.desc to false
+                            } else {
+                                "()V" to false
                             }
                         }
-                        m.instructions.add(MethodInsnNode(Opcodes.INVOKESPECIAL, cn.superName ?: "java/lang/Object", "<init>", desc, false))
+
+                        val m = MethodNode(Opcodes.ACC_PUBLIC, "<init>", desc, null, null)
+                        m.instructions.add(VarInsnNode(Opcodes.ALOAD, 0))
+
+                        var slot = 1
+                        for (t in Type.getArgumentTypes(desc)) {
+                            slot += t.size
+                        }
+
+                        if (passArgs && superDesc == desc) {
+                            var superSlot = 1
+                            for (t in Type.getArgumentTypes(desc)) {
+                                when (t.sort) {
+                                    Type.LONG -> { m.instructions.add(VarInsnNode(Opcodes.LLOAD, superSlot)); superSlot += 2 }
+                                    Type.DOUBLE -> { m.instructions.add(VarInsnNode(Opcodes.DLOAD, superSlot)); superSlot += 2 }
+                                    Type.FLOAT -> { m.instructions.add(VarInsnNode(Opcodes.FLOAD, superSlot)); superSlot++ }
+                                    Type.INT, Type.SHORT, Type.BYTE, Type.CHAR, Type.BOOLEAN -> { m.instructions.add(VarInsnNode(Opcodes.ILOAD, superSlot)); superSlot++ }
+                                    else -> { m.instructions.add(VarInsnNode(Opcodes.ALOAD, superSlot)); superSlot++ }
+                                }
+                            }
+                        } else if (superDesc != "()V") {
+                            for (t in Type.getArgumentTypes(superDesc)) {
+                                when (t.sort) {
+                                    Type.LONG -> { m.instructions.add(InsnNode(Opcodes.LCONST_0)) }
+                                    Type.DOUBLE -> { m.instructions.add(InsnNode(Opcodes.DCONST_0)) }
+                                    Type.FLOAT -> { m.instructions.add(InsnNode(Opcodes.FCONST_0)) }
+                                    Type.INT, Type.SHORT, Type.BYTE, Type.CHAR, Type.BOOLEAN -> { m.instructions.add(InsnNode(Opcodes.ICONST_0)) }
+                                    else -> { m.instructions.add(InsnNode(Opcodes.ACONST_NULL)) }
+                                }
+                            }
+                        }
+
+                        m.instructions.add(MethodInsnNode(Opcodes.INVOKESPECIAL, superName, "<init>", superDesc, false))
                         m.instructions.add(InsnNode(Opcodes.RETURN))
-                        m.maxStack = maxOf(1, slot)
+                        m.maxStack = maxOf(4, slot)
                         m.maxLocals = slot
                         cn.methods.add(m)
-                        if (classes.containsKey(cn.superName + ".class")) {
-                            needInit.add(cn.superName to desc)
+                        if (superCn != null) {
+                            needInit.add(superName to superDesc)
                         }
                         changed = true
                     }
@@ -127,6 +187,7 @@ object JarFixer {
                 }
             }
 
+            others.removeAll { it.first.startsWith("META-INF/anymex-jarfixed") }
             val tmp = File(jar.parentFile, jar.name + ".tmp")
             try {
                 JarOutputStream(FileOutputStream(tmp)).use { jos ->

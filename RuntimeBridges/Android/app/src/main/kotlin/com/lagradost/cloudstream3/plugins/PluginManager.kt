@@ -29,7 +29,11 @@ object PluginManager {
     const val PLUGINS_KEY = "PLUGINS_KEY"
     const val PLUGIN_TAG = "PluginManager"
     
-    private val httpClient: OkHttpClient by lazy { OkHttpClient() }
+    private val httpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .dns(eu.kanade.tachiyomi.network.BridgeDns)
+            .build()
+    }
 
     var plugins: MutableMap<String, BasePlugin> = mutableMapOf()
 
@@ -282,6 +286,32 @@ object PluginManager {
 class AppCompatActivityWrapper(base: Context) : AppCompatActivity() {
     init {
         attachBaseContext(base)
+    }
+
+    override fun setTheme(resid: Int) {
+        val hostActivity = (baseContext as? Activity)
+            ?: (baseContext as? ContextWrapper)?.baseContext as? Activity
+        if (hostActivity != null) {
+            try {
+                hostActivity.setTheme(resid)
+            } catch (_: Throwable) {}
+        } else {
+            try {
+                baseContext.setTheme(resid)
+            } catch (_: Throwable) {}
+        }
+    }
+
+    override fun getWindow(): android.view.Window? {
+        val hostActivity = (baseContext as? Activity)
+            ?: (baseContext as? ContextWrapper)?.baseContext as? Activity
+        return hostActivity?.window
+    }
+
+    override fun getWindowManager(): android.view.WindowManager {
+        val hostActivity = (baseContext as? Activity)
+            ?: (baseContext as? ContextWrapper)?.baseContext as? Activity
+        return hostActivity?.windowManager ?: (baseContext.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager)
     }
 
     override fun getSupportFragmentManager(): androidx.fragment.app.FragmentManager {

@@ -15,6 +15,7 @@ import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.network.normalizeMediaUrl
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import kotlinx.coroutines.*
 
 class AnimeSourceMethods(sourceID: String, langIndex: Int = 0) : AniyomiSourceMethods {
 
@@ -141,6 +142,7 @@ class AnimeSourceMethods(sourceID: String, langIndex: Int = 0) : AniyomiSourceMe
         var current: Class<*>? = src::class.java
         while (current != null) {
             if (
+                current.name == "eu.kanade.tachiyomi.animesource.online.ParsedAnimeHttpSource" ||
                 current.name == "eu.kanade.tachiyomi.animesource.online.AnimeHttpSource" ||
                 current.name == "eu.kanade.tachiyomi.animesource.AnimeCatalogueSource" ||
                 current.name == "eu.kanade.tachiyomi.animesource.AnimeSource"
@@ -148,7 +150,7 @@ class AnimeSourceMethods(sourceID: String, langIndex: Int = 0) : AniyomiSourceMe
                 return false
             }
             if (current.declaredMethods.any {
-                    it.name in listOf("getHosterList", "hosterListRequest", "hosterListParse")
+                    it.name in listOf("getHosterList", "hosterListRequest", "hosterListParse", "hosterListSelector", "hosterFromElement")
                 }
             ) {
                 return true
@@ -165,7 +167,9 @@ class AnimeSourceMethods(sourceID: String, langIndex: Int = 0) : AniyomiSourceMe
         if (hasHosters) {
             val hosters = try {
                 source.getHosterList(episode)
-            } catch (e: Exception) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
                 emptyList()
             }
 
@@ -231,7 +235,100 @@ class AnimeSourceMethods(sourceID: String, langIndex: Int = 0) : AniyomiSourceMe
                 } else {
                     throw e
                 }
-            } catch (_: Exception) {
+            } catch (err: CancellationException) {
+                throw err
+            } catch (_: Throwable) {
+                throw e
+            }
+        }
+    }
+
+    override suspend fun getVideoListStream(episode: SEpisode, onVideoFound: (Video) -> Unit) {
+        episode.url = normalizeMediaUrl(episode.url, baseUrl)
+        val hasHosters = checkHasHosters(source)
+
+        if (hasHosters) {
+            val hosters = try {
+                source.getHosterList(episode)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                emptyList()
+            }
+
+            if (hosters.isNotEmpty()) {
+                coroutineScope {
+                    hosters.map { hoster ->
+                        async(Dispatchers.IO) {
+                            try {
+                                val hosterVideos = source.getVideoList(hoster)
+                                hosterVideos.forEach { v ->
+                                    val resolved = if (!v.initialized && source is AnimeHttpSource) {
+                                        try { source.resolveVideo(v) ?: v } catch (_: Exception) { v }
+                                    } else {
+                                        v
+                                    }
+                                    val combinedTitle = if (hoster.hosterName.isNotBlank() && !resolved.videoTitle.contains(hoster.hosterName, ignoreCase = true)) {
+                                        "${hoster.hosterName} - ${resolved.videoTitle.ifBlank { "Default" }}"
+                                    } else {
+                                        resolved.videoTitle.ifBlank { hoster.hosterName.ifBlank { "Default" } }
+                                    }
+                                    onVideoFound(resolved.copy(videoTitle = combinedTitle))
+                                }
+                            } catch (e: Exception) {
+                                Log.w("AnymeX_Hoster", "Failed fetching videos from hoster '${hoster.hosterName}': ${e.message}")
+                            }
+                        }
+                    }.awaitAll()
+                }
+                return
+            }
+        }
+
+        try {
+            val vids = source.getVideoList(episode)
+            vids.forEach { v ->
+                val resolved = if (!v.initialized && source is AnimeHttpSource) {
+                    try { source.resolveVideo(v) ?: v } catch (_: Exception) { v }
+                } else {
+                    v
+                }
+                onVideoFound(resolved)
+            }
+        } catch (e: Exception) {
+            try {
+                val hosters = source.getHosterList(episode)
+                if (hosters.isNotEmpty()) {
+                    coroutineScope {
+                        hosters.map { hoster ->
+                            async(Dispatchers.IO) {
+                                try {
+                                    val hosterVideos = source.getVideoList(hoster)
+                                    hosterVideos.forEach { v ->
+                                        val resolved = if (!v.initialized && source is AnimeHttpSource) {
+                                            try { source.resolveVideo(v) ?: v } catch (_: Exception) { v }
+                                        } else {
+                                            v
+                                        }
+                                        val combinedTitle = if (hoster.hosterName.isNotBlank() && !resolved.videoTitle.contains(hoster.hosterName, ignoreCase = true)) {
+                                            "${hoster.hosterName} - ${resolved.videoTitle.ifBlank { "Default" }}"
+                                        } else {
+                                            resolved.videoTitle.ifBlank { hoster.hosterName.ifBlank { "Default" } }
+                                        }
+                                        onVideoFound(resolved.copy(videoTitle = combinedTitle))
+                                    }
+                                } catch (err: Exception) {
+                                    Log.w("AnymeX_Hoster", "Failed fetching videos from fallback hoster '${hoster.hosterName}': ${err.message}")
+                                }
+                            }
+                        }.awaitAll()
+                    }
+                } else {
+                    throw e
+                }
+            } catch (err: CancellationException) {
+                throw err
+            } catch (_: Throwable) {
                 throw e
             }
         }

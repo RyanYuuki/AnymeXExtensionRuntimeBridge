@@ -66,6 +66,9 @@ object PackageTools {
                 val factoryClass = if (isAnime) meta[MD_ANIME_SOURCE_FACTORY] else meta[MD_SOURCE_FACTORY]
                 val nsfw = (if (isAnime) meta[MD_ANIME_NSFW] else meta[MD_NSFW])?.toIntOrNull() == 1
 
+                val rawName = meta[MD_NAME] ?: meta["aniyomix.name"] ?: pkgName.substringAfterLast('.')
+                val cleanName = rawName.substringAfter("Aniyomi: ").substringAfter("AniZen: ")
+
                 ExtensionMeta(
                     pkgName = pkgName,
                     versionName = parsed.apkMeta.versionName ?: "0",
@@ -74,7 +77,7 @@ object PackageTools {
                     isAnime = isAnime,
                     sourceClasses = sourceClasses,
                     factoryClass = factoryClass,
-                    name = meta[MD_NAME] ?: pkgName.substringAfterLast('.'),
+                    name = cleanName,
                 )
             }
         } catch (e: Exception) {

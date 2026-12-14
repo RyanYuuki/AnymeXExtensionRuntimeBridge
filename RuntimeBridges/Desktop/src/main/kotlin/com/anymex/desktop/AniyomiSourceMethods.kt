@@ -10,6 +10,9 @@ import eu.kanade.tachiyomi.animesource.AnimeCatalogueSource
 import eu.kanade.tachiyomi.animesource.ConfigurableAnimeSource
 import eu.kanade.tachiyomi.animesource.model.SAnime
 import eu.kanade.tachiyomi.animesource.model.SEpisode
+import eu.kanade.tachiyomi.animesource.model.HttpServer
+import eu.kanade.tachiyomi.animesource.model.Video
+import kotlinx.coroutines.*
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.model.SChapter
@@ -31,6 +34,28 @@ import eu.kanade.tachiyomi.network.normalizeUrl
 import eu.kanade.tachiyomi.network.normalizeMediaUrl
 object AniyomiSourceMethods {
     val chapterMemoCache = ConcurrentHashMap<String, JsonObject>()
+    private val activeHttpServers = ConcurrentHashMap<String, HttpServer>()
+
+    private fun rewriteLocalVideoUrl(sourceId: String, source: Any, video: Video): Video {
+        if (!video.usesHttpServer()) return video
+        val httpSource = source as? AnimeHttpSource ?: return video
+        val server = synchronized(activeHttpServers) {
+            val existing = activeHttpServers[sourceId] ?: httpSource.server
+            val target = existing ?: httpSource.createHttpServer()?.also {
+                activeHttpServers[sourceId] = it
+            }
+            if (target != null && !target.isRunning()) {
+                target.start()
+            }
+            target
+        } ?: return video
+        val port = server.listeningPort
+        return if (server.isRunning() && port > 0) {
+            video.copyHttpServer(port)
+        } else {
+            video
+        }
+    }
     private val gson = Gson()
     
     private data class PrefHandlers(
@@ -504,6 +529,7 @@ object AniyomiSourceMethods {
         var current: Class<*>? = src::class.java
         while (current != null) {
             if (
+                current.name == "eu.kanade.tachiyomi.animesource.online.ParsedAnimeHttpSource" ||
                 current.name == "eu.kanade.tachiyomi.animesource.online.AnimeHttpSource" ||
                 current.name == "eu.kanade.tachiyomi.animesource.AnimeCatalogueSource" ||
                 current.name == "eu.kanade.tachiyomi.animesource.AnimeSource"
@@ -511,7 +537,7 @@ object AniyomiSourceMethods {
                 return false
             }
             if (current.declaredMethods.any {
-                    it.name in listOf("getHosterList", "hosterListRequest", "hosterListParse")
+                    it.name in listOf("getHosterList", "hosterListRequest", "hosterListParse", "hosterListSelector", "hosterFromElement")
                 }
             ) {
                 return true
@@ -608,40 +634,150 @@ object AniyomiSourceMethods {
                     }
                 }
             }
-            gson.toJson(videos.map { video ->
-                mapOf(
-                    "title" to (try { video.videoTitle } catch (e: Exception) { "" }),
-                    "url" to (try { video.videoUrl } catch (e: Exception) { "" }),
-                    "quality" to (try {
-                        video.videoTitle.takeIf { it.isNotBlank() }
-                            ?: video.resolution?.let { "${it}p" }
-                            ?: "Default"
-                    } catch (e: Exception) { "Default" }),
-                    "resolution" to (try { video.resolution } catch (e: Exception) { null }),
-                    "bitrate" to (try { video.bitrate } catch (e: Exception) { null }),
-                    "headers" to (try { video.headers?.names()?.associateWith { video.headers!![it] ?: "" } } catch (e: Exception) { emptyMap<String, String>() }),
-                    "preferred" to (try { video.preferred } catch (e: Exception) { false }),
-                    "subtitles" to (try { 
-                        val tracks = video.subtitleTracks
-                        tracks.map { mapOf("file" to it.url, "label" to it.lang) } 
-                    } catch (e: Throwable) { 
-                        System.err.println("[ERROR] Failed to map subtitles for $url")
-                        e.printStackTrace()
-                        emptyList<Map<String, String>>() 
-                    }),
-                    "audios" to (try { video.audioTracks.map { mapOf("file" to it.url, "label" to it.lang) } } catch (e: Exception) { emptyList<Map<String, String>>() }),
-                    "timestamps" to (try { video.timestamps.map { mapOf("start" to it.start, "end" to it.end, "name" to it.name, "type" to it.type.name) } } catch (e: Exception) { emptyList<Map<String, Any>>() }),
-                    "mpvArgs" to (try { video.mpvArgs.toMap() } catch (e: Exception) { emptyMap<String, String>() }),
-                    "ffmpegStreamArgs" to (try { video.ffmpegStreamArgs.toMap() } catch (e: Exception) { emptyMap<String, String>() }),
-                    "ffmpegVideoArgs" to (try { video.ffmpegVideoArgs.toMap() } catch (e: Exception) { emptyMap<String, String>() }),
-                    "internalData" to (try { video.internalData } catch (e: Exception) { "" }),
-                    "initialized" to (try { video.initialized } catch (e: Exception) { false })
-                )
-            })
+            gson.toJson(videos.map { video -> videoToMap(rewriteLocalVideoUrl(className, source, video)) })
         } catch (e: Throwable) {
             System.err.println("[ERROR] fetchVideoList failed for source '$className' (url '$url'): ${e.javaClass.simpleName}: ${e.message}")
             e.printStackTrace()
             "[]"
+        }
+    }
+
+    private fun videoToMap(video: Video): Map<String, Any?> = mapOf(
+        "title" to (try { video.videoTitle } catch (e: Exception) { "" }),
+        "url" to (try { video.videoUrl } catch (e: Exception) { "" }),
+        "quality" to (try {
+            video.videoTitle.takeIf { it.isNotBlank() }
+                ?: video.resolution?.let { "${it}p" }
+                ?: "Default"
+        } catch (e: Exception) { "Default" }),
+        "resolution" to (try { video.resolution } catch (e: Exception) { null }),
+        "bitrate" to (try { video.bitrate } catch (e: Exception) { null }),
+        "headers" to (try { video.headers?.names()?.associateWith { video.headers!![it] ?: "" } } catch (e: Exception) { emptyMap<String, String>() }),
+        "preferred" to (try { video.preferred } catch (e: Exception) { false }),
+        "subtitles" to (try { 
+            val tracks = video.subtitleTracks
+            tracks.map { mapOf("file" to it.url, "label" to it.lang) } 
+        } catch (e: Throwable) { 
+            emptyList<Map<String, String>>() 
+        }),
+        "audios" to (try { video.audioTracks.map { mapOf("file" to it.url, "label" to it.lang) } } catch (e: Exception) { emptyList<Map<String, String>>() }),
+        "timestamps" to (try { video.timestamps.map { mapOf("start" to it.start, "end" to it.end, "name" to it.name, "type" to it.type.name) } } catch (e: Exception) { emptyList<Map<String, Any>>() }),
+        "mpvArgs" to (try { video.mpvArgs.toMap() } catch (e: Exception) { emptyMap<String, String>() }),
+        "ffmpegStreamArgs" to (try { video.ffmpegStreamArgs.toMap() } catch (e: Exception) { emptyMap<String, String>() }),
+        "ffmpegVideoArgs" to (try { video.ffmpegVideoArgs.toMap() } catch (e: Exception) { emptyMap<String, String>() }),
+        "internalData" to (try { video.internalData } catch (e: Exception) { "" }),
+        "initialized" to (try { video.initialized } catch (e: Exception) { false })
+    )
+
+    suspend fun fetchVideoListStream(className: String, url: String, name: String, onVideoFound: (String) -> Unit) {
+        System.err.println("[INFO] fetchVideoListStream called for source '$className' (url '$url', name '$name')")
+        try {
+            val source = DesktopExtensionLoader.loadedAnimeSources[className]
+                ?: run {
+                    System.err.println("[WARN] AnimeSource not found for ID: '$className'. Available: ${DesktopExtensionLoader.loadedAnimeSources.keys}")
+                    return
+                }
+            val episode = SEpisode.create().apply {
+                val bUrl = (source as? AnimeHttpSource)?.baseUrl
+                this.url = normalizeMediaUrl(url, bUrl)
+                this.name = name
+            }
+            val hasHosters = checkHasHosters(source)
+
+            if (hasHosters) {
+                val hosters = try {
+                    source.getHosterList(episode)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    emptyList()
+                }
+
+                if (hosters.isNotEmpty()) {
+                    coroutineScope {
+                        hosters.map { hoster ->
+                            async(Dispatchers.IO) {
+                                try {
+                                    val hosterVideos = source.getVideoList(hoster)
+                                    hosterVideos.forEach { v ->
+                                        val resolved = if (!v.initialized && source is AnimeHttpSource) {
+                                            try { source.resolveVideo(v) ?: v } catch (_: Exception) { v }
+                                        } else {
+                                            v
+                                        }
+                                        val combinedTitle = if (hoster.hosterName.isNotBlank() && !resolved.videoTitle.contains(hoster.hosterName, ignoreCase = true)) {
+                                            "${hoster.hosterName} - ${resolved.videoTitle.ifBlank { "Default" }}"
+                                        } else {
+                                            resolved.videoTitle.ifBlank { hoster.hosterName.ifBlank { "Default" } }
+                                        }
+                                        val finalVideo = rewriteLocalVideoUrl(className, source, resolved.copy(videoTitle = combinedTitle))
+                                        val videoJson = gson.toJson(videoToMap(finalVideo))
+                                        onVideoFound(videoJson)
+                                    }
+                                } catch (e: Exception) {
+                                    println("[Desktop_Hoster] Failed fetching videos from hoster '${hoster.hosterName}': ${e.message}")
+                                }
+                            }
+                        }.awaitAll()
+                    }
+                    return
+                }
+            }
+
+            try {
+                val vids = source.getVideoList(episode)
+                vids.forEach { v ->
+                    val resolved = if (!v.initialized && source is AnimeHttpSource) {
+                        try { source.resolveVideo(v) ?: v } catch (_: Exception) { v }
+                    } else {
+                        v
+                    }
+                    val finalVideo = rewriteLocalVideoUrl(className, source, resolved)
+                    val videoJson = gson.toJson(videoToMap(finalVideo))
+                    onVideoFound(videoJson)
+                }
+            } catch (e: Exception) {
+                val hosters = try {
+                    source.getHosterList(episode)
+                } catch (err: CancellationException) {
+                    throw err
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+                if (hosters.isNotEmpty()) {
+                    coroutineScope {
+                        hosters.map { hoster ->
+                            async(Dispatchers.IO) {
+                                try {
+                                    val hosterVideos = source.getVideoList(hoster)
+                                    hosterVideos.forEach { v ->
+                                        val resolved = if (!v.initialized && source is AnimeHttpSource) {
+                                            try { source.resolveVideo(v) ?: v } catch (_: Exception) { v }
+                                        } else {
+                                            v
+                                        }
+                                        val combinedTitle = if (hoster.hosterName.isNotBlank() && !resolved.videoTitle.contains(hoster.hosterName, ignoreCase = true)) {
+                                            "${hoster.hosterName} - ${resolved.videoTitle.ifBlank { "Default" }}"
+                                        } else {
+                                            resolved.videoTitle.ifBlank { hoster.hosterName.ifBlank { "Default" } }
+                                        }
+                                        val finalVideo = rewriteLocalVideoUrl(className, source, resolved.copy(videoTitle = combinedTitle))
+                                        val videoJson = gson.toJson(videoToMap(finalVideo))
+                                        onVideoFound(videoJson)
+                                    }
+                                } catch (err: Exception) {
+                                    println("[Desktop_Hoster] Failed fetching videos from fallback hoster '${hoster.hosterName}': ${err.message}")
+                                }
+                            }
+                        }.awaitAll()
+                    }
+                } else {
+                    throw e
+                }
+            }
+        } catch (e: Throwable) {
+            System.err.println("[ERROR] fetchVideoListStream failed for source '$className' (url '$url'): ${e.javaClass.simpleName}: ${e.message}")
+            e.printStackTrace()
         }
     }
 
@@ -1304,8 +1440,8 @@ object AniyomiSourceMethods {
     fun stopHttpServer(sourceId: String, isAnime: Boolean) {
         if (!isAnime) return
         try {
-            val source = DesktopExtensionLoader.loadedAnimeSources[sourceId] as? eu.kanade.tachiyomi.animesource.online.AnimeHttpSource ?: return
-            val server = source.server ?: return
+            val source = DesktopExtensionLoader.loadedAnimeSources[sourceId] as? eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
+            val server = activeHttpServers.remove(sourceId) ?: source?.server ?: return
             if (server.isRunning()) {
                 server.stop()
                 System.err.println("Successfully stopped HTTP server for source: $sourceId")

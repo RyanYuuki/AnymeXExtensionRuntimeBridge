@@ -44,6 +44,7 @@ class NetworkHelper(
 
     var client: OkHttpClient = run {
         val builder = OkHttpClient.Builder()
+            .dns(BridgeDns)
             .cookieJar(cookieJar)
             .connectTimeout(60, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)

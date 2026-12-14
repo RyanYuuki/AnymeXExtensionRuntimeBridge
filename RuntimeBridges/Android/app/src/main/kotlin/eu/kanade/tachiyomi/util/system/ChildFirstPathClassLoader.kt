@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.util.system
 
+import dalvik.system.BaseDexClassLoader
 import dalvik.system.PathClassLoader
 import java.io.IOException
 import java.io.InputStream
@@ -48,6 +49,11 @@ class ChildFirstPathClassLoader(
         }
 
         return c
+    }
+
+    override fun findLibrary(name: String?): String? {
+        return super.findLibrary(name)
+            ?: (parent as? BaseDexClassLoader)?.findLibrary(name)
     }
 
     override fun getResource(name: String?): URL? {
