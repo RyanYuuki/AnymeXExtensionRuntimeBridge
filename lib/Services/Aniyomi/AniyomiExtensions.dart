@@ -733,7 +733,11 @@ class AniyomiExtensions extends Extension {
         throw Exception("Failed to fetch repo");
       }
 
-      final repo = Repo(url: repoUrl, managerId: id);
+      final repo = Repo(
+        url: repoUrl,
+        iconUrl: Extension.resolveRepoIconUrl(repoUrl),
+        managerId: id,
+      );
       final updatedRepos = List<Repo>.from(repos)..add(repo);
       _saveRepos(updatedRepos, type);
 
@@ -794,7 +798,11 @@ class AniyomiExtensions extends Extension {
                   repos.add(Repo.fromJson(Map<String, dynamic>.from(decoded)));
                 }
               } else if (trimmed.isNotEmpty) {
-                repos.add(Repo(url: trimmed, managerId: id));
+                repos.add(Repo(
+                  url: trimmed,
+                  iconUrl: Extension.resolveRepoIconUrl(trimmed),
+                  managerId: id,
+                ));
               }
             } else if (item is Map<String, dynamic>) {
               repos.add(Repo.fromJson(item));
@@ -819,15 +827,16 @@ class AniyomiExtensions extends Extension {
   }
 
   @override
-  Set<String> get schemes => {"aniyomi", "tachiyomi", "anizen"};
+  Set<String> get schemes => {"aniyomi", "tachiyomi", "anizen", "mihon"};
 
   @override
   void handleSchemes(Uri uri) {
     final url = uri.queryParameters["url"];
     if (url != null && url.isNotEmpty) {
+      final scheme = uri.scheme.toLowerCase();
       addRepo(
         url,
-        (uri.scheme == "aniyomi" || uri.scheme == "anizen")
+        (scheme == "aniyomi" || scheme == "anizen")
             ? ItemType.anime
             : ItemType.manga,
       );

@@ -13,8 +13,34 @@ import 'anymex_extension_runtime_bridge.dart';
 import 'Logger.dart';
 
 class ExtensionManager extends GetxController {
+  static const Set<String> defaultSchemes = {
+    'dar',
+    'anymex',
+    'sugoireads',
+    'mangayomi',
+    'cloudstreamrepo',
+    'sora',
+    'tachiyomi',
+    'aniyomi',
+    'anizen',
+    'mihon',
+    'lnreader',
+    'kotatsu',
+  };
+
   final managers = <Extension>[].obs;
   final bridgeType = BridgeType.sidecar.obs;
+
+  Set<String> get supportedSchemes => {
+        ...defaultSchemes,
+        for (final manager in managers)
+          ...manager.schemes.map((s) => s.toLowerCase()),
+      };
+
+  static Set<String> get allSupportedSchemes =>
+      Get.isRegistered<ExtensionManager>()
+          ? Get.find<ExtensionManager>().supportedSchemes
+          : defaultSchemes;
 
 
   void setBridgeType(BridgeType type) {
@@ -95,14 +121,13 @@ class ExtensionManager extends GetxController {
   }) async {
     bool listChanged = false;
     int insertIndex = 0;
+    final toInitialize = <Extension>[];
 
     for (final manager in newManagers) {
       final existingManager = managers
           .firstWhereOrNull((m) => m.runtimeType == manager.runtimeType);
 
       if (existingManager != null && !force) continue;
-
-      onManagerInitializing?.call(manager.id);
 
       if (existingManager == null) {
         if (insertAtStart) {
@@ -111,20 +136,15 @@ class ExtensionManager extends GetxController {
           managers.add(manager);
         }
         listChanged = true;
-      }
 
-      try {
-        await (existingManager ?? manager).initialize();
-      } catch (e, s) {
-        Logger.log('Error initializing manager ${manager.id}: $e\n$s');
-      }
-
-      if (existingManager == null) {
         for (final type in ItemType.values) {
           _workers.addAll([
             ever(
               manager.getInstalledRx(type),
-              (_) => _scheduleAggregatedUpdate(type),
+              (List<Source> list) {
+                manager.saveCachedInstalled(type, list);
+                _scheduleAggregatedUpdate(type);
+              },
             ),
             ever(
               manager.getAvailableRx(type),
@@ -133,6 +153,21 @@ class ExtensionManager extends GetxController {
           ]);
         }
       }
+
+      toInitialize.add(existingManager ?? manager);
+    }
+
+    const batchSize = 3;
+    for (var i = 0; i < toInitialize.length; i += batchSize) {
+      final batch = toInitialize.skip(i).take(batchSize).toList();
+      await Future.wait(batch.map((target) async {
+        onManagerInitializing?.call(target.id);
+        try {
+          await target.initialize();
+        } catch (e, s) {
+          Logger.log('Error initializing manager ${target.id}: $e\n$s');
+        }
+      }));
     }
 
     if (listChanged) {
@@ -194,14 +229,30 @@ class ExtensionManager extends GetxController {
       return;
     }
 
-    final futures = <Future>[];
-    for (final manager in managers) {
-      if (manager.supportsAnime) futures.add(manager.fetchAnimeExtensions());
-      if (manager.supportsManga) futures.add(manager.fetchMangaExtensions());
-      if (manager.supportsNovel) futures.add(manager.fetchNovelExtensions());
+    const batchSize = 3;
+    final list = managers.toList();
+    for (var i = 0; i < list.length; i += batchSize) {
+      final batch = list.skip(i).take(batchSize).toList();
+      final futures = <Future>[];
+      for (final manager in batch) {
+        if (manager.supportsAnime) {
+          futures.add(
+            manager.fetchAnimeExtensions().then((_) => manager.markRepoFetched(ItemType.anime)),
+          );
+        }
+        if (manager.supportsManga) {
+          futures.add(
+            manager.fetchMangaExtensions().then((_) => manager.markRepoFetched(ItemType.manga)),
+          );
+        }
+        if (manager.supportsNovel) {
+          futures.add(
+            manager.fetchNovelExtensions().then((_) => manager.markRepoFetched(ItemType.novel)),
+          );
+        }
+      }
+      await Future.wait(futures);
     }
-
-    await Future.wait(futures);
     _refreshAllAggregatedLists();
   }
 
@@ -252,13 +303,22 @@ class ExtensionManager extends GetxController {
       Extension manager, ItemType type) async {
     switch (type) {
       case ItemType.anime:
-        if (manager.supportsAnime) await manager.fetchAnimeExtensions();
+        if (manager.supportsAnime) {
+          await manager.fetchAnimeExtensions();
+          manager.markRepoFetched(ItemType.anime);
+        }
         break;
       case ItemType.manga:
-        if (manager.supportsManga) await manager.fetchMangaExtensions();
+        if (manager.supportsManga) {
+          await manager.fetchMangaExtensions();
+          manager.markRepoFetched(ItemType.manga);
+        }
         break;
       case ItemType.novel:
-        if (manager.supportsNovel) await manager.fetchNovelExtensions();
+        if (manager.supportsNovel) {
+          await manager.fetchNovelExtensions();
+          manager.markRepoFetched(ItemType.novel);
+        }
         break;
     }
   }

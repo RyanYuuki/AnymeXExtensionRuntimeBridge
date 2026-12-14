@@ -12,6 +12,22 @@ import 'Bridge/BridgeDispatcher.dart';
 
 abstract class DesktopExtensionBase extends Extension {
   @override
+  bool get shouldFetchInstalledOnInit => BridgeDispatcher().isInitialized;
+
+  Future<bool> _hasInstalledRuntimeExtensions(RuntimePaths paths) async {
+    try {
+      final extDir = await paths.extensionsDir;
+      if (!await extDir.exists()) return false;
+      await for (final entity in extDir.list(recursive: true, followLinks: false)) {
+        if (entity is File) return true;
+      }
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
   Future<void> initialize() async {
     if (!Get.isRegistered<RuntimeController>()) {
       Get.put(RuntimeController());
@@ -20,10 +36,12 @@ abstract class DesktopExtensionBase extends Extension {
     final paths = RuntimePaths();
     final controller = RuntimeController.it;
 
-    if (controller.isReady.value) {
+    if (controller.isReady.value &&
+        (BridgeDispatcher().isInitialized ||
+            await _hasInstalledRuntimeExtensions(paths))) {
       final bridgeJarPath = await paths.bridgePath;
       await BridgeDispatcher().initialize(bridgeJarPath);
-    } else {
+    } else if (!controller.isReady.value) {
       Logger.log("AnymeX Bridge initialization deferred for $id: Runtime not ready.");
     }
 
