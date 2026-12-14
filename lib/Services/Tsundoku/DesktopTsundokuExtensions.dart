@@ -2,28 +2,64 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+import '../../Logger.dart';
+import '../../Models/DEpisode.dart';
+import '../../Models/Source.dart';
+import '../../Models/SourceParams.dart';
 import '../../Extensions/Extensions.dart';
 import '../../Extensions/SourceMethods.dart';
-import 'package:http/http.dart' as http;
-
-import '../../ExtensionBridge.dart';
-import '../../Logger.dart';
-import '../../Models/Source.dart';
-import '../../Settings/KvStore.dart';
 import '../../Runtime/Bridge/BridgeDispatcher.dart';
 import '../../Runtime/DesktopExtensionBase.dart';
-import '../../Runtime/RuntimePaths.dart';
-import '../Shared/TachiyomiJniDesktopExtension.dart';
-import '../Shared/TachiyomiRepo.dart';
+import '../Aniyomi/Models/Source.dart';
+import '../AniyomiDesktop/DesktopAniyomiSourceMethods.dart';
+import '../Mangayomi/http/m_client.dart';
 import 'Models/Source.dart';
-import 'TsundokuSourceMethods.dart';
 
-class DesktopTsundokuExtensions extends DesktopExtensionBase
-    with TachiyomiJniDesktopExtension {
-  http.Client get _client => AnymeXExtensionBridge.context.http ?? http.Client();
+class DesktopTsundokuSourceMethods extends DesktopAniyomiSourceMethods {
+  DesktopTsundokuSourceMethods(super.source);
+
+  @override
+  Future<String?> getNovelContent(String chapterTitle, String chapterId,
+      {SourceParams? parameters}) async {
+    final episode =
+        DEpisode(name: chapterTitle, url: chapterId, episodeNumber: '0');
+    final pages = await getPageList(episode, parameters: parameters);
+    if (pages.isEmpty) {
+      final res = await BridgeDispatcher().invokeMethod('getNovelPageText', {
+        'sourceId': source.id,
+        'page': {
+          'index': 0,
+          'url': chapterId,
+        },
+        if (parameters != null) 'parameters': parameters.toJson(),
+      });
+      return res?.toString();
+    }
+
+    final parts = <String>[];
+    for (var i = 0; i < pages.length; i++) {
+      final page = pages[i];
+      final res = await BridgeDispatcher().invokeMethod('getNovelPageText', {
+        'sourceId': source.id,
+        'page': {
+          'index': i,
+          'url': page.url,
+          'imageUrl': page.url,
+        },
+        if (parameters != null) 'parameters': parameters.toJson(),
+      });
+      if (res is String && res.isNotEmpty) {
+        parts.add(res);
+      }
+    }
+    return parts.join('\n');
+  }
+}
+
+class DesktopTsundokuExtensions extends DesktopExtensionBase {
+  final _client = MClient.init();
 
   @override
   String get id => 'tsundoku-desktop';
@@ -33,7 +69,7 @@ class DesktopTsundokuExtensions extends DesktopExtensionBase
 
   @override
   String get icon =>
-      'https://raw.githubusercontent.com/tsundoku-otaku/tsundoku/main/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png';
+      'https://raw.githubusercontent.com/tsundoku-otaku/tsundoku/main/app/src/main/ic_launcher-playstore.png';
 
   @override
   bool get supportsAnime => false;
@@ -48,55 +84,92 @@ class DesktopTsundokuExtensions extends DesktopExtensionBase
   bool get requiresPlugin => true;
 
   @override
-  Source parseSourceJson(Map<String, dynamic> json) => TdSource.fromJson(json);
-
-  @override
-  String get jniDataDir => 'tsundoku';
-
-  @override
-  http.Client get repoClient => _client;
-
-  @override
   SourceMethods createSourceMethods(Source source) =>
-      TsundokuSourceMethods(source);
+      DesktopTsundokuSourceMethods(source);
 
   @override
-  Future<void> initialize() async {
-    getReposRx(ItemType.novel).value = _loadRepos(ItemType.novel);
-    await super.initialize();
-  }
+  Source parseSourceJson(Map<String, dynamic> json) =>
+      TsundokuSource.fromJson(json);
 
-  List<Repo> _loadRepos(ItemType type) {
-    final encoded = getVal<List<String>>('$id${type.name}Repos');
-    if (encoded == null || encoded.isEmpty) return [];
-    try {
-      return encoded.map((e) => Repo.fromJson(jsonDecode(e))).toList();
-    } catch (_) {
-      return [];
+  @override
+  Future<void> addRepo(String repoUrl, ItemType type) async {
+    if (type != ItemType.novel) return;
+    final rx = getReposRx(type);
+    if (!rx.value.any((r) => r.url == repoUrl)) {
+      rx.value = [...rx.value, Repo(url: repoUrl, managerId: id)];
     }
-  }
-
-  void _saveRepos(List<Repo> repos, ItemType type) {
-    setVal(
-      '$id${type.name}Repos',
-      repos.map((e) => jsonEncode(e.toJson())).toList(),
-    );
+    await fetchNovelExtensions();
   }
 
   @override
-  Future<void> fetchInstalledNovelExtensions() async {
-    final list = await _loadInstalled('loadExtensions', ItemType.novel);
-    getInstalledRx(ItemType.novel).value = list;
-    final raw = getRawAvailableRx(ItemType.novel).value;
-    if (raw.isNotEmpty) {
-      final installedIds = list.map((e) => e.id).toSet();
-      getAvailableRx(ItemType.novel).value =
-          raw.where((s) => !installedIds.contains(s.id)).toList();
+  Future<void> removeRepo(String repoUrl, ItemType type) async {
+    if (type != ItemType.novel) return;
+    final rx = getReposRx(type);
+    rx.value = rx.value.where((r) => r.url != repoUrl).toList();
+    purgeRepoFromAvailable(repoUrl, type);
+  }
+
+  @override
+  Future<void> fetchAnimeExtensions() async {}
+
+  @override
+  Future<void> fetchMangaExtensions() async {}
+
+  @override
+  Future<void> fetchNovelExtensions() async {
+    final targetRepos = getReposRx(ItemType.novel).value;
+    final List<Source> allSources = [];
+
+    for (final repo in targetRepos) {
+      try {
+        final rawUrl = repo.url.trim();
+        final indexUrl = rawUrl.endsWith('.json')
+            ? rawUrl
+            : '${rawUrl.replaceAll(RegExp(r'/+$'), '')}/index.min.json';
+        final response = await _client.get(Uri.parse(indexUrl));
+        if (response.statusCode != 200) continue;
+
+        final decoded = jsonDecode(response.body);
+        if (decoded is! List) continue;
+
+        final baseUrl = rawUrl.endsWith('.json')
+            ? rawUrl.substring(0, rawUrl.lastIndexOf('/'))
+            : rawUrl.replaceAll(RegExp(r'/+$'), '');
+
+        for (final entry in decoded) {
+          if (entry is! Map) continue;
+          final map = Map<String, dynamic>.from(entry);
+          final pkg = map['pkg']?.toString() ?? '';
+          final apk = map['apk']?.toString() ?? '';
+          final version = map['version']?.toString() ?? '';
+          final lang = map['lang']?.toString() ?? 'all';
+          final nsfw = map['nsfw'] == 1 || map['nsfw'] == true;
+          final iconUrl = pkg.isNotEmpty ? '$baseUrl/icon/$pkg.png' : '';
+          final apkUrl = apk.isNotEmpty ? '$baseUrl/apk/$apk' : '';
+
+          allSources.add(
+            TsundokuSource(
+              id: pkg,
+              name: map['name']?.toString() ?? pkg,
+              lang: lang,
+              isNsfw: nsfw,
+              iconUrl: iconUrl,
+              version: version,
+              apkUrl: apkUrl,
+              apkName: apk,
+              pkgName: pkg,
+              repo: repo.url,
+              itemType: ItemType.novel,
+            ),
+          );
+        }
+      } catch (e) {
+        Logger.log('DesktopTsundoku fetchNovelExtensions error: $e');
+      }
     }
-    final available = getRawAvailableRx(ItemType.novel).value.whereType<TdSource>().toList();
-    if (available.isNotEmpty) {
-      detectTachiyomiUpdates(this, available, ItemType.novel);
-    }
+
+    getAvailableRx(ItemType.novel).value = allSources;
+    saveCachedSources(ItemType.novel, allSources);
   }
 
   @override
@@ -106,162 +179,91 @@ class DesktopTsundokuExtensions extends DesktopExtensionBase
   Future<void> fetchInstalledMangaExtensions() async {}
 
   @override
-  Future<void> fetchNovelExtensions() async {
-    final repos = _loadRepos(ItemType.novel);
-    getReposRx(ItemType.novel).value = repos;
-
-    final repoResults = await Future.wait(
-      repos.map((repo) async {
-        try {
-          final index = await fetchTachiyomiRepoIndex(_client, repo.url);
-          return await compute(
-            _parseExtensions,
-            (index.body, index.url, ItemType.novel),
-          );
-        } catch (e) {
-          Logger.log('Desktop Tsundoku failed to fetch repo ${repo.url}: $e');
-          return <Source>[];
-        }
-      }),
-    );
-    final allSources = repoResults.expand((s) => s).toList();
-
-    if (repos.isNotEmpty && allSources.isEmpty) {
-      Logger.log("No Tsundoku sources fetched. Keeping cached sources.");
-      return;
-    }
-
-    getRawAvailableRx(ItemType.novel).value = allSources;
-
-    final installedIds = getInstalledRx(ItemType.novel).value.map((e) => e.id).toSet();
-    final available =
-        allSources.where((s) => !installedIds.contains(s.id)).toList();
-    getAvailableRx(ItemType.novel).value = available;
-
-    saveCachedSources(ItemType.novel, allSources, raw: true);
-    saveCachedSources(ItemType.novel, available);
-
-    detectTachiyomiUpdates(this, allSources, ItemType.novel);
-  }
-
-  @override
-  Future<void> fetchAnimeExtensions() async {}
-
-  @override
-  Future<void> fetchMangaExtensions() async {}
-
-  Future<List<Source>> _loadInstalled([String method = 'loadExtensions', ItemType type = ItemType.novel]) async {
+  Future<void> fetchInstalledNovelExtensions() async {
     try {
-      final root = await RuntimePaths().extensionsDir;
-      final dir = Directory(p.join(root.path, jniDataDir, type.toString()));
+      final extPath = await getExtensionsPath('Tsundoku');
+      final dir = Directory(extPath);
       if (!await dir.exists()) {
-        await dir.create(recursive: true);
+        getInstalledRx(ItemType.novel).value = [];
+        return;
       }
 
-      final result = await BridgeDispatcher().invokeMethod(method, {
-        'path': dir.path,
-        'folderPath': dir.path,
+      final result = await BridgeDispatcher().invokeMethod('loadExtensions', {
+        'path': extPath,
       });
 
-      if (result == null) return [];
+      final List<dynamic> list = result is String
+          ? (jsonDecode(result) as List? ?? [])
+          : (result as List? ?? []);
 
-      List<dynamic> list = [];
-      if (result is List) {
-        list = result;
-      } else if (result is String) {
-        try {
-          final decoded = jsonDecode(result);
-          if (decoded is List) {
-            list = decoded;
-          } else if (decoded is Map && decoded['data'] is List) {
-            list = decoded['data'] as List;
-          } else if (decoded is Map && decoded['sources'] is List) {
-            list = decoded['sources'] as List;
-          }
-        } catch (_) {}
-      } else if (result is Map) {
-        if (result['data'] is List) {
-          list = result['data'] as List;
-        } else if (result['sources'] is List) {
-          list = result['sources'] as List;
-        }
-      }
-
-      return list
+      final sources = list
           .whereType<Map>()
-          .map((e) => TdSource.fromJson(Map<String, dynamic>.from(e))..managerId = id)
-          .where((s) => s.itemType == type)
-          .toList(growable: false);
+          .map((e) => Map<String, dynamic>.from(e))
+          .where((m) => m['itemType'] == 2 || m['type'] == 'novel')
+          .map((m) => TsundokuSource.fromJson(m))
+          .toList();
+
+      getInstalledRx(ItemType.novel).value = sources;
     } catch (e) {
-      Logger.log('Desktop Tsundoku loadInstalled error: $e');
-      return [];
+      Logger.log('DesktopTsundoku fetchInstalledNovelExtensions error: $e');
     }
   }
 
   @override
-  Future<void> addRepo(String repoUrl, ItemType type) async {
-    try {
-      final uri = Uri.tryParse(repoUrl);
-      if (uri == null || !uri.hasScheme) return;
-
-      final normalizedUrl = repoUrl.replaceAll(RegExp(r'/+$'), '');
-      final currentRepos = getReposRx(type).value;
-      if (currentRepos.any((r) => r.url == normalizedUrl)) return;
-
-      final index = await fetchTachiyomiRepoIndex(_client, normalizedUrl);
-      final parsed = await compute(
-        _parseExtensions,
-        (index.body, index.url, type),
-      );
-
-      final repo = Repo(
-        name: normalizedUrl.split('/').where((s) => s.isNotEmpty).last,
-        url: normalizedUrl,
-        extensions: parsed.length.toString(),
-        managerId: id,
-      );
-
-      final updated = List<Repo>.from(currentRepos)..add(repo);
-      _saveRepos(updated, type);
-      getReposRx(type).value = updated;
-      await fetchNovelExtensions();
-    } catch (e) {
-      Logger.log('Desktop Tsundoku addRepo error: $e');
-      rethrow;
+  Future<void> installSource(Source source) async {
+    final aSource = source is TsundokuSource
+        ? source
+        : TsundokuSource.fromJson(source.toJson());
+    final apkUrl = aSource.apkUrl;
+    if (apkUrl == null || apkUrl.isEmpty) {
+      throw Exception('APK URL is missing for ${source.name}');
     }
+
+    final extPath = await getExtensionsPath('Tsundoku');
+    await Directory(extPath).create(recursive: true);
+
+    final baseName = aSource.pkgName ?? aSource.id ?? 'novel';
+    final tempApk = p.join(extPath, '$baseName.apk');
+    final outJar = p.join(extPath, '$baseName.jar');
+
+    final response = await _client.get(Uri.parse(apkUrl));
+    if (response.statusCode != 200) {
+      throw Exception('Failed to download APK: HTTP ${response.statusCode}');
+    }
+    await File(tempApk).writeAsBytes(response.bodyBytes);
+
+    await BridgeDispatcher().invokeMethod('convertApk', {
+      'apkPath': tempApk,
+      'outJarPath': outJar,
+    });
+
+    if (await File(tempApk).exists()) {
+      await File(tempApk).delete();
+    }
+
+    await fetchInstalledNovelExtensions();
   }
 
   @override
-  Future<void> removeRepo(String repoUrl, ItemType type) async {
-    final repos = _loadRepos(type);
-    repos.removeWhere((r) => Extension.isMatchingRepoUrl(r.url, repoUrl));
-    _saveRepos(repos, type);
-    getReposRx(type).value = repos;
-
-    purgeRepoFromAvailable(repoUrl, type);
+  Future<void> uninstallSource(Source source) async {
+    final aSource = source is ASource ? source : ASource.fromJson(source.toJson());
+    final extPath = await getExtensionsPath('Tsundoku');
+    final baseName = aSource.pkgName ?? aSource.id ?? '';
+    if (baseName.isNotEmpty) {
+      final jarFile = File(p.join(extPath, '$baseName.jar'));
+      if (await jarFile.exists()) {
+        await jarFile.delete();
+      }
+    }
+    if (source.id != null) {
+      await BridgeDispatcher()
+          .invokeMethod('unloadExtension', {'sourceId': source.id});
+    }
+    await fetchInstalledNovelExtensions();
   }
 
-  static List<TdSource> _parseExtensions(
-    (Uint8List body, String repoUrl, ItemType itemType) args,
-  ) =>
-      parseTachiyomiIndexBytes<TdSource>(
-        args.$1,
-        args.$2,
-        args.$3,
-        prefixes: const {'Tsundoku: ': ItemType.novel},
-        factory: (e) => TdSource(
-          id: e.id,
-          name: e.name,
-          pkgName: e.pkgName,
-          apkName: e.apkName,
-          lang: e.lang,
-          version: e.version,
-          isNsfw: e.isNsfw,
-          itemType: e.itemType,
-          repo: e.repo,
-          iconUrl: e.iconUrl,
-          apkUrlOverride: e.apkUrl,
-          jarUrl: e.jarUrl,
-        ),
-      );
+  @override
+  Future<void> updateSource(Source source) async {
+    await installSource(source);
+  }
 }

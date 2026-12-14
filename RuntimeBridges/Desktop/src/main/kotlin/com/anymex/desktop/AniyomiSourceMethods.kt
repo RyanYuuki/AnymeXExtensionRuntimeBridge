@@ -898,6 +898,23 @@ object AniyomiSourceMethods {
         }
     }
 
+    suspend fun fetchNovelPageText(className: String, url: String, imageUrl: String?, index: Int): String {
+        return try {
+            val source = DesktopExtensionLoader.loadedMangaSources[className]
+                ?: return ""
+            val bUrl = (source as? HttpSource)?.baseUrl
+            val page = eu.kanade.tachiyomi.source.model.Page(
+                index = index,
+                url = normalizeMediaUrl(url, bUrl),
+                imageUrl = imageUrl
+            )
+            source.fetchPageText(page)
+        } catch (e: Exception) {
+            System.err.println("[ERROR] fetchNovelPageText failed for source '$className' (url '$url'): ${e.javaClass.simpleName}: ${e.message}")
+            ""
+        }
+    }
+
     fun getPreferences(sourceId: String, isAnime: Any?): String {
         val isAnimeBool = when (isAnime) {
             is Boolean -> isAnime
@@ -1244,18 +1261,19 @@ object AniyomiSourceMethods {
                 }
             }
             is eu.kanade.tachiyomi.source.MangaSource -> {
+                val isNovel = instance.isNovelSource
                 val extObj = com.google.gson.JsonObject().apply {
                     addProperty("id", instance.id.toString())
                     addProperty("name", instance.name)
                     addProperty("lang", instance.lang)
-                    addProperty("type", "manga")
+                    addProperty("type", if (isNovel) "novel" else "manga")
                     val baseUrl = (instance as? eu.kanade.tachiyomi.source.online.HttpSource)?.baseUrl ?: ""
                     addProperty("baseUrl", baseUrl)
                     addProperty("isNsfw", false)
                     addProperty("version", extractedVersion)
                     addProperty("pkgName", extractedPkgName)
                     addProperty("className", className)
-                    addProperty("itemType", 0)
+                    addProperty("itemType", if (isNovel) 2 else 0)
                     addProperty("hasUpdate", false)
                     addProperty("isObsolete", false)
                     addProperty("supportsLatest", (instance as? eu.kanade.tachiyomi.source.CatalogueSource)?.supportsLatest ?: false)
@@ -1264,23 +1282,24 @@ object AniyomiSourceMethods {
                 jsonArray.add(extObj)
                 DesktopExtensionLoader.loadedMangaSources[instance.id.toString()] = instance
                 classLoaders[instance.id.toString()] = classLoader
-                System.err.println("    [OK] MangaSource: ${instance.name} (${instance.lang})")
+                System.err.println("    [OK] ${if (isNovel) "NovelSource" else "MangaSource"}: ${instance.name} (${instance.lang})")
             }
             is eu.kanade.tachiyomi.source.SourceFactory -> {
                 try {
                     instance.createSources().filterIsInstance<eu.kanade.tachiyomi.source.MangaSource>().forEach { src ->
+                        val isNovel = src.isNovelSource
                         val extObj = com.google.gson.JsonObject().apply {
                             addProperty("id", src.id.toString())
                             addProperty("name", src.name)
                             addProperty("lang", src.lang)
-                            addProperty("type", "manga")
+                            addProperty("type", if (isNovel) "novel" else "manga")
                             val baseUrl = (src as? eu.kanade.tachiyomi.source.online.HttpSource)?.baseUrl ?: ""
                             addProperty("baseUrl", baseUrl)
                             addProperty("isNsfw", false)
                             addProperty("version", extractedVersion)
                             addProperty("pkgName", extractedPkgName)
                             addProperty("className", src.javaClass.name)
-                            addProperty("itemType", 0)
+                            addProperty("itemType", if (isNovel) 2 else 0)
                             addProperty("hasUpdate", false)
                             addProperty("isObsolete", false)
                             addProperty("supportsLatest", (src as? eu.kanade.tachiyomi.source.CatalogueSource)?.supportsLatest ?: false)
@@ -1289,7 +1308,7 @@ object AniyomiSourceMethods {
                         jsonArray.add(extObj)
                         DesktopExtensionLoader.loadedMangaSources[src.id.toString()] = src
                         classLoaders[src.id.toString()] = classLoader
-                        System.err.println("    [OK] MangaSource (factory): ${src.name} (${src.lang})")
+                        System.err.println("    [OK] ${if (isNovel) "NovelSource" else "MangaSource"} (factory): ${src.name} (${src.lang})")
                     }
                 } catch (e: Throwable) {
                     System.err.println("    [FACTORY ERROR] SourceFactory.createSources() failed: ${e.message}")
@@ -1316,6 +1335,8 @@ object AniyomiSourceMethods {
         )
         val mangaTargetNames = listOf(
             "eu.kanade.tachiyomi.source.MangaSource",
+            "eu.kanade.tachiyomi.source.Source",
+            "eu.kanade.tachiyomi.source.NovelSource",
             "eu.kanade.tachiyomi.source.CatalogueSource",
             "eu.kanade.tachiyomi.source.online.HttpSource"
         )

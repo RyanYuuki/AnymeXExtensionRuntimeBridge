@@ -1,11 +1,10 @@
 import '../../../Models/Source.dart';
-import '../../Shared/PackagedSource.dart';
+import '../../Aniyomi/Models/Source.dart';
 
-class TSource extends PackagedSource {
-  bool? isShared;
-  List<TSource>? langs;
+class TsundokuSource extends ASource {
+  String? apkUrl;
 
-  TSource({
+  TsundokuSource({
     super.id,
     super.name,
     super.baseUrl,
@@ -14,94 +13,44 @@ class TSource extends PackagedSource {
     super.iconUrl,
     super.version,
     super.versionLast,
-    super.itemType,
-    super.repo,
+    super.itemType = ItemType.novel,
     super.hasUpdate,
-    super.pkgName,
+    this.apkUrl,
     super.apkName,
-    super.apkUrlOverride,
-    super.jarUrl,
-    super.apkPath,
-    this.isShared,
-    this.langs,
+    super.pkgName,
+    super.repo,
+    super.isPrivate,
+    super.supportsLatest,
+    super.supportsPopular,
   });
 
-  factory TSource.fromJson(Map<String, dynamic> json) {
-    return TSource(
-      id: json['id']?.toString(),
-      name: json['name'],
-      baseUrl: json['baseUrl'],
-      lang: json['lang'],
-      iconUrl: json['iconUrl'],
-      isNsfw: json['isNsfw'],
-      version: json['version'],
-      versionLast: json['versionLast'],
-      repo: json['repo'],
-      hasUpdate: json['hasUpdate'] ?? false,
-      itemType: ItemType.values[json['itemType'] ?? 2],
-      pkgName: json['pkgName'],
-      apkName: json['apkName'],
-      apkUrlOverride: json['apkUrlOverride'],
-      jarUrl: json['jarUrl'],
-      apkPath: json['apkPath'],
-      isShared: json['isShared'],
+  factory TsundokuSource.fromJson(Map<String, dynamic> json) {
+    final base = ASource.fromJson(json);
+    return TsundokuSource(
+      id: base.id,
+      name: base.name,
+      baseUrl: base.baseUrl,
+      lang: base.lang,
+      isNsfw: base.isNsfw,
+      iconUrl: base.iconUrl,
+      version: base.version,
+      versionLast: base.versionLast,
+      itemType: ItemType.novel,
+      hasUpdate: base.hasUpdate,
+      apkUrl: json['apkUrl']?.toString(),
+      apkName: base.apkName,
+      pkgName: base.pkgName,
+      repo: base.repo,
+      isPrivate: base.isPrivate,
+      supportsLatest: base.supportsLatest,
+      supportsPopular: base.supportsPopular,
     );
   }
 
   @override
   Map<String, dynamic> toJson() {
     final map = super.toJson();
-    map['apkName'] = apkName;
-    map['pkgName'] = pkgName;
-    map['apkUrlOverride'] = apkUrlOverride;
-    map['jarUrl'] = jarUrl;
-    map['apkPath'] = apkPath;
-    map['isShared'] = isShared;
+    if (apkUrl != null) map['apkUrl'] = apkUrl;
     return map;
-  }
-}
-
-class TdSource extends TSource {
-  TdSource({
-    super.id,
-    super.name,
-    super.baseUrl,
-    super.lang,
-    super.isNsfw,
-    super.iconUrl,
-    super.version,
-    super.versionLast,
-    super.itemType,
-    super.repo,
-    super.hasUpdate,
-    super.pkgName,
-    super.apkName,
-    super.apkUrlOverride,
-    super.jarUrl,
-    super.apkPath,
-    super.isShared,
-    super.langs,
-  });
-
-  factory TdSource.fromJson(Map<String, dynamic> json) {
-    return TdSource(
-      id: json['id']?.toString(),
-      name: json['name'],
-      baseUrl: json['baseUrl'],
-      lang: json['lang'],
-      iconUrl: json['iconUrl'],
-      isNsfw: json['isNsfw'],
-      version: json['version'],
-      versionLast: json['versionLast'],
-      repo: json['repo'],
-      hasUpdate: json['hasUpdate'] ?? false,
-      itemType: ItemType.values[json['itemType'] ?? 2],
-      pkgName: json['pkgName'],
-      apkName: json['apkName'],
-      apkUrlOverride: json['apkUrlOverride'],
-      jarUrl: json['jarUrl'],
-      apkPath: json['apkPath'],
-      isShared: json['isShared'],
-    );
   }
 }

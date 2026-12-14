@@ -34,6 +34,12 @@ interface MangaSource {
     val supportsLatest: Boolean
         get() = false
 
+    val isNovelSource: Boolean
+        get() = this is NovelSource
+
+    suspend fun fetchPageText(page: Page): String =
+        throw UnsupportedOperationException("Not a novel source")
+
     fun getFilterList(): FilterList = FilterList()
 
     suspend fun getPopularManga(page: Int): MangasPage =
