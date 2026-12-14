@@ -36,10 +36,10 @@ class AnymexExtensionRuntimeBridgePlugin : FlutterPlugin, ActivityAware {
 
     private lateinit var anymeXChannel: MethodChannel
     private lateinit var aniyomiChannel: MethodChannel
+    private lateinit var tsundokuChannel: MethodChannel
     private lateinit var cloudStreamChannel: MethodChannel
     private lateinit var kotatsuChannel: MethodChannel
-    private lateinit var tsundokuChannel: MethodChannel
-    private lateinit var ireaderChannel: MethodChannel
+    private lateinit var shosetsuChannel: MethodChannel
     private lateinit var videoStreamEventChannel: EventChannel
     private lateinit var aniyomiVideoStreamEventChannel: EventChannel
     private lateinit var loggingChannel: MethodChannel
@@ -74,17 +74,17 @@ class AnymexExtensionRuntimeBridgePlugin : FlutterPlugin, ActivityAware {
         aniyomiChannel = MethodChannel(binding.binaryMessenger, "aniyomiExtensionBridge")
         aniyomiChannel.setMethodCallHandler { call, result -> handleAniyomi(call, result) }
 
+        tsundokuChannel = MethodChannel(binding.binaryMessenger, "tsundokuExtensionBridge")
+        tsundokuChannel.setMethodCallHandler { call, result -> handleTsundoku(call, result) }
+
         cloudStreamChannel = MethodChannel(binding.binaryMessenger, "cloudstreamExtensionBridge")
         cloudStreamChannel.setMethodCallHandler { call, result -> handleCloudStream(call, result) }
 
         kotatsuChannel = MethodChannel(binding.binaryMessenger, "kotatsuExtensionBridge")
         kotatsuChannel.setMethodCallHandler { call, result -> handleKotatsu(call, result) }
 
-        tsundokuChannel = MethodChannel(binding.binaryMessenger, "tsundokuExtensionBridge")
-        tsundokuChannel.setMethodCallHandler { call, result -> handleNovelBridge(call, result) }
-
-        ireaderChannel = MethodChannel(binding.binaryMessenger, "ireaderExtensionBridge")
-        ireaderChannel.setMethodCallHandler { call, result -> handleNovelBridge(call, result) }
+        shosetsuChannel = MethodChannel(binding.binaryMessenger, "shosetsuExtensionBridge")
+        shosetsuChannel.setMethodCallHandler { call, result -> handleShosetsu(call, result) }
 
         videoStreamEventChannel = EventChannel(binding.binaryMessenger, "cloudstreamExtensionBridge/videoStream")
         videoStreamEventChannel.setStreamHandler(object : EventChannel.StreamHandler {
@@ -146,8 +146,6 @@ class AnymexExtensionRuntimeBridgePlugin : FlutterPlugin, ActivityAware {
         aniyomiChannel.setMethodCallHandler(null)
         cloudStreamChannel.setMethodCallHandler(null)
         kotatsuChannel.setMethodCallHandler(null)
-        tsundokuChannel.setMethodCallHandler(null)
-        ireaderChannel.setMethodCallHandler(null)
         videoStreamEventChannel.setStreamHandler(null)
         videoStreamJob?.cancel()
         aniyomiVideoStreamEventChannel.setStreamHandler(null)
@@ -494,6 +492,164 @@ class AnymexExtensionRuntimeBridgePlugin : FlutterPlugin, ActivityAware {
                 withContext(Dispatchers.Main) { result.success(res) }
             } catch (e: Throwable) {
                 sendError(result, "Aniyomi.${call.method}", e)
+            }
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun handleTsundoku(call: MethodCall, result: MethodResult) {
+        if (!ensureLoaded(result)) return
+        val ctx = effectiveContext() ?: return result.error("NO_CTX", "No context", null)
+
+        scope.launch {
+            try {
+                val res: Any? = when (call.method) {
+                    "getInstalledNovelExtensions" -> {
+                        val path = call.arguments as? String?
+                        call("getInstalledNovelExtensions", ctx, path)
+                    }
+                    "installSourceInternal" -> {
+                        val apkPath = call.argument<String>("apkPath")
+                        if (apkPath.isNullOrBlank()) {
+                            result.error("INVALID_ARG", "apkPath is required", null)
+                            return@launch
+                        }
+                        val success = installSourceInternal(ctx, apkPath, false)
+                        withContext(Dispatchers.Main) { result.success(success) }
+                        return@launch
+                    }
+                    "uninstallSourceInternal" -> {
+                        val packageName = call.argument<String>("packageName")
+                        if (packageName.isNullOrBlank()) {
+                            result.error("INVALID_ARG", "packageName is required", null)
+                            return@launch
+                        }
+                        val success = uninstallSourceInternal(ctx, packageName, false)
+                        withContext(Dispatchers.Main) { result.success(success) }
+                        return@launch
+                    }
+                    "getPopular" -> {
+                        val args = call.arguments as Map<*, *>
+                        call("aniyomiGetPopular", ctx,
+                            args["sourceId"] as String,
+                            false,
+                            args["page"] as Int,
+                            args["parameters"] as? Map<String, Any?>)
+                    }
+                    "getLatestUpdates" -> {
+                        val args = call.arguments as Map<*, *>
+                        call("aniyomiGetLatestUpdates", ctx,
+                            args["sourceId"] as String,
+                            false,
+                            args["page"] as Int,
+                            args["parameters"] as? Map<String, Any?>)
+                    }
+                    "search" -> {
+                        val args = call.arguments as Map<*, *>
+                        call("aniyomiSearch", ctx,
+                            args["sourceId"] as String,
+                            false,
+                            args["query"] as String,
+                            args["page"] as Int,
+                            args["filters"] as? List<*>,
+                            args["parameters"] as? Map<String, Any?>)
+                    }
+                    "getFilterList" -> {
+                        val args = call.arguments as Map<*, *>
+                        call("aniyomiGetFilterList", ctx,
+                            args["sourceId"] as String,
+                            false)
+                    }
+                    "getDetail" -> {
+                        val args = call.arguments as Map<*, *>
+                        call("aniyomiGetDetail", ctx,
+                            args["sourceId"] as String,
+                            false,
+                            args["media"] as Map<String, Any?>,
+                            args["parameters"] as? Map<String, Any?>)
+                    }
+                    "getPageList" -> {
+                        val args = call.arguments as Map<*, *>
+                        call("aniyomiGetPageList", ctx,
+                            args["sourceId"] as String,
+                            false,
+                            args["episode"] as Map<String, Any?>,
+                            args["parameters"] as? Map<String, Any?>)
+                    }
+                    "getNovelPageText" -> {
+                        val args = call.arguments as Map<*, *>
+                        call("aniyomiGetNovelPageText", ctx,
+                            args["sourceId"] as String,
+                            args["page"] as Map<String, Any?>,
+                            args["parameters"] as? Map<String, Any?>)
+                    }
+                    "getPreference" -> {
+                        val args = call.arguments as Map<*, *>
+                        call("aniyomiGetPreference", ctx,
+                            args["sourceId"] as String,
+                            false)
+                    }
+                    "saveSourcePreference" -> {
+                        val args = call.arguments as Map<*, *>
+                        call("aniyomiSavePreference", ctx,
+                            args["sourceId"] as String,
+                            args["key"] as String,
+                            args["action"] as? String,
+                            args["value"])
+                    }
+                    else -> { withContext(Dispatchers.Main) { result.notImplemented() }; return@launch }
+                }
+                withContext(Dispatchers.Main) { result.success(res) }
+            } catch (e: Throwable) {
+                sendError(result, "Tsundoku.${call.method}", e)
+            }
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun handleShosetsu(call: MethodCall, result: MethodResult) {
+        if (!ensureLoaded(result)) return
+        scope.launch {
+            try {
+                val args = call.arguments as? Map<*, *> ?: emptyMap<Any?, Any?>()
+                val res: Any? = when (call.method) {
+                    "loadExtension" -> {
+                        call("shosetsuLoadExtension",
+                            args["id"] as String,
+                            args["luaCode"] as String,
+                            args["libDir"] as? String)
+                    }
+                    "unloadExtension" -> {
+                        call("shosetsuUnloadExtension", args["id"] as String)
+                        null
+                    }
+                    "getListing" -> {
+                        call("shosetsuGetListing",
+                            args["id"] as String,
+                            (args["listingIndex"] as? Number)?.toInt() ?: 0,
+                            (args["page"] as? Number)?.toInt() ?: 1)
+                    }
+                    "search" -> {
+                        call("shosetsuSearch",
+                            args["id"] as String,
+                            args["query"] as? String ?: "",
+                            (args["page"] as? Number)?.toInt() ?: 1)
+                    }
+                    "getDetail" -> {
+                        call("shosetsuGetDetail",
+                            args["id"] as String,
+                            args["url"] as? String ?: "")
+                    }
+                    "getPassage" -> {
+                        call("shosetsuGetPassage",
+                            args["id"] as String,
+                            args["chapterUrl"] as? String ?: "")
+                    }
+                    else -> { withContext(Dispatchers.Main) { result.notImplemented() }; return@launch }
+                }
+                withContext(Dispatchers.Main) { result.success(res) }
+            } catch (e: Throwable) {
+                sendError(result, "Shosetsu.${call.method}", e)
             }
         }
     }
@@ -874,29 +1030,6 @@ class AnymexExtensionRuntimeBridgePlugin : FlutterPlugin, ActivityAware {
                 withContext(Dispatchers.Main) { result.success(res) }
             } catch (e: Throwable) {
                 sendError(result, "Kotatsu.${call.method}", e)
-            }
-        }
-    }
-
-    private fun handleNovelBridge(call: MethodCall, result: MethodResult) {
-        if (!ensureLoaded(result)) return
-        val ctx = effectiveContext() ?: return result.error("NO_CTX", "No context", null)
-
-        scope.launch {
-            try {
-                when (call.method) {
-                    "getInstalledNovelExtensions" -> {
-                        withContext(Dispatchers.Main) { result.success("[]") }
-                    }
-                    "uninstallExtension" -> {
-                        withContext(Dispatchers.Main) { result.success(true) }
-                    }
-                    else -> {
-                        handleAniyomi(call, result)
-                    }
-                }
-            } catch (e: Throwable) {
-                withContext(Dispatchers.Main) { result.success("[]") }
             }
         }
     }

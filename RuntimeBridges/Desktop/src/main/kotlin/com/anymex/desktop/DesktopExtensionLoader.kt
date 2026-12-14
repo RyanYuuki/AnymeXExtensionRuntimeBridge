@@ -206,6 +206,14 @@ object DesktopExtensionLoader {
                     ?: episode.get("description")?.let { if (it.isJsonPrimitive) it.asString else it.toString() }
                 AniyomiSourceMethods.fetchPageList(sourceId, url, name, memo)
             }
+            "getNovelPageText" -> {
+                val sourceId = getSafeString("sourceId")
+                val page = methodArgs.getAsJsonObject("page") ?: JsonObject()
+                val url = page.get("url")?.let { if (it.isJsonPrimitive) it.asString else "" } ?: ""
+                val imageUrl = page.get("imageUrl")?.let { if (it.isJsonPrimitive) it.asString else null }
+                val index = page.get("index")?.let { if (it.isJsonPrimitive && it.asJsonPrimitive.isNumber) it.asInt else 0 } ?: 0
+                AniyomiSourceMethods.fetchNovelPageText(sourceId, url, imageUrl, index)
+            }
             "stopHttpServer" -> {
                 val sourceId = getSafeString("sourceId")
                 val isAnime = getSafeBoolean("isAnime", true)
@@ -256,6 +264,39 @@ object DesktopExtensionLoader {
             "csLoadExtensions" -> {
                 val path = getSafeString("folderPath")
                 com.anymex.desktop.cloudstream.CloudStreamExtensionLoader.loadExtensions(path)
+            }
+            "shosetsuLoadExtension" -> {
+                val id = getSafeString("id")
+                val luaCode = getSafeString("luaCode")
+                val libDir = methodArgs.get("libDir")?.let { if (it.isJsonPrimitive) it.asString else null }
+                com.anymex.desktop.shosetsu.ShosetsuManager.loadExtension(id, luaCode, libDir)
+            }
+            "shosetsuUnloadExtension" -> {
+                val id = getSafeString("id")
+                com.anymex.desktop.shosetsu.ShosetsuManager.unloadExtension(id)
+                "null"
+            }
+            "shosetsuGetListing" -> {
+                val id = getSafeString("id")
+                val listingIndex = getSafeInt("listingIndex", 0)
+                val page = getSafeInt("page", 1)
+                com.anymex.desktop.shosetsu.ShosetsuManager.getListing(id, listingIndex, page)
+            }
+            "shosetsuSearch" -> {
+                val id = getSafeString("id")
+                val query = getSafeString("query")
+                val page = getSafeInt("page", 1)
+                com.anymex.desktop.shosetsu.ShosetsuManager.search(id, query, page)
+            }
+            "shosetsuGetDetail" -> {
+                val id = getSafeString("id")
+                val url = getSafeString("url")
+                com.anymex.desktop.shosetsu.ShosetsuManager.getDetail(id, url)
+            }
+            "shosetsuGetPassage" -> {
+                val id = getSafeString("id")
+                val chapterUrl = getSafeString("chapterUrl")
+                com.anymex.desktop.shosetsu.ShosetsuManager.getPassage(id, chapterUrl)
             }
             "csSearch" -> {
                 val sourceId = getSafeString("sourceId")
