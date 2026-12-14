@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
@@ -61,11 +60,7 @@ abstract class Extension {
     try {
       final key = _cacheKey(type, raw: raw);
       final jsonList = sources.map((s) => s.toJson()).toList();
-      unawaited(
-        Isolate.run(() => jsonEncode(jsonList))
-            .then((encoded) => setVal(key, encoded))
-            .catchError((e) => debugPrint('Failed to cache sources for $id ($type): $e')),
-      );
+      setVal(key, jsonEncode(jsonList));
     } catch (e) {
       debugPrint('Failed to cache sources for $id ($type): $e');
     }
@@ -75,11 +70,7 @@ abstract class Extension {
     try {
       final key = _installedCacheKey(type);
       final jsonList = sources.map((s) => s.toJson()).toList();
-      unawaited(
-        Isolate.run(() => jsonEncode(jsonList))
-            .then((encoded) => setVal(key, encoded))
-            .catchError((e) => debugPrint('Failed to cache installed sources for $id ($type): $e')),
-      );
+      setVal(key, jsonEncode(jsonList));
     } catch (e) {
       debugPrint('Failed to cache installed sources for $id ($type): $e');
     }
@@ -105,7 +96,7 @@ abstract class Extension {
     try {
       final rawStr = getVal<String>(key);
       if (rawStr == null || rawStr.isEmpty) return [];
-      final decoded = await Isolate.run(() => jsonDecode(rawStr));
+      final decoded = jsonDecode(rawStr);
       if (decoded is! List) return [];
       return decoded
           .whereType<Map>()
