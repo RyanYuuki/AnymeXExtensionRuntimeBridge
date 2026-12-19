@@ -100,19 +100,39 @@ object AniyomiSourceMethods {
                 if (norm.isNotBlank()) mangaMemoCache[norm] = m
             }
         }
-        return mapOf<String, Any?>(
+        val resultMap = mutableMapOf<String, Any?>(
             "title" to safe({ title }, ""),
             "url" to normalizeMediaUrl(safe({ url }, "")),
             "cover" to safe({ thumbnail_url }, ""),
             "description" to safe({ description }, ""),
             "author" to safe({ author }, ""),
             "artist" to safe({ artist }, ""),
-            "genre" to safe({ getGenres() }, emptyList<String>()),
+            "genre" to safe({ genres }, emptyList<String>()),
             "status" to safe({ status }, 0),
             "update_strategy" to safe({ update_strategy.name }, "UNKNOWN"),
             "initialized" to safe({ initialized }, false),
             "memo" to safe({ memo?.takeIf { it.isNotEmpty() }?.toString() }, null)
         )
+        safe({ altTitles }, emptyList<String>()).takeIf { it.isNotEmpty() }?.let { resultMap["altTitles"] = it }
+        safe({ banner }, null)?.let { resultMap["banner"] = it }
+        safe({ language }, null)?.let { resultMap["language"] = it }
+        safe({ originalLanguage }, null)?.let { resultMap["originalLanguage"] = it }
+        safe({ contentRating }, null)?.let { resultMap["contentRating"] = it.name }
+        safe({ rating }, null)?.let { resultMap["rating"] = mapOf("score" to it.score, "votes" to it.votes) }
+        safe({ externalLinks }, emptyList<SManga.ExternalLink>()).takeIf { it.isNotEmpty() }?.let { links ->
+            resultMap["externalLinks"] = links.map { mapOf("label" to it.label, "url" to it.url, "language" to it.language) }
+        }
+        safe({ extraInfo }, emptyList<SManga.ExtraInfo>()).takeIf { it.isNotEmpty() }?.let { info ->
+            resultMap["extraInfo"] = info.map { mapOf("label" to it.label, "value" to it.value) }
+        }
+        safe({ trackers }, emptyMap<SManga.Tracker, String>()).takeIf { it.isNotEmpty() }?.let { tr ->
+            resultMap["trackers"] = tr.mapKeys { it.key.name }
+        }
+        safe({ stats }, null)?.takeIf { it.views != null || it.likes != null || it.followers != null }?.let {
+            resultMap["stats"] = mapOf("views" to it.views, "likes" to it.likes, "followers" to it.followers)
+        }
+        safe({ readingMode }, null)?.let { resultMap["readingMode"] = it.name }
+        return resultMap
     }
 
     private fun parseEpisodeInfoFromName(name: String): Pair<Float, Int?> {
@@ -188,6 +208,26 @@ object AniyomiSourceMethods {
             "episode_number" to chNum, 
             "scanlator" to safe({ scanlator }, "")
         )
+        safe({ scanlators }, emptyList<String>()).takeIf { it.isNotEmpty() }?.let { map["scanlators"] = it }
+        safe({ thumbnail?.url }, null)?.let { map["thumbnail"] = it }
+        safe({ volume }, null)?.takeIf { it != "nan" }?.let { map["volume"] = it }
+        safe({ number }, null)?.takeIf { it != "nan" }?.let { map["number"] = it }
+        safe({ language }, null)?.let { map["language"] = it }
+        val access = safe({ contentAccess }, SChapter.ContentAccess.Open)
+        map["contentAccess"] = when (access) {
+            is SChapter.ContentAccess.Open -> "open"
+            is SChapter.ContentAccess.Unlocked -> "unlocked"
+            is SChapter.ContentAccess.Locked -> "locked"
+            is SChapter.ContentAccess.Scheduled -> "scheduled"
+        }
+        (access as? SChapter.ContentAccess.Scheduled)?.let {
+            map["unlockAt"] = it.unlockAt.toEpochMilliseconds()
+        }
+        safe({ note }, null)?.let { map["note"] = it }
+        map["hasMusic"] = safe({ hasMusic }, false)
+        safe({ stats }, null)?.takeIf { it.views != null || it.likes != null }?.let {
+            map["stats"] = mapOf("views" to it.views, "likes" to it.likes)
+        }
         val memoStr = safe({ memo?.toString() }, null)
         if (!memoStr.isNullOrBlank()) {
             map["memo"] = memoStr
@@ -482,10 +522,13 @@ object AniyomiSourceMethods {
                 }
                 var details: SManga? = null
                 var chapters: List<SChapter>? = null
+                var relatedList: List<Map<String, Any?>>? = null
                 try {
                     val update = source.getMangaUpdate(manga, emptyList(), fetchDetails = true, fetchChapters = true)
-                    details = update.manga
-                    chapters = update.chapters
+                    details = update.manga()
+                    chapters = update.chapters()
+                    relatedList = safe({ kotlinx.coroutines.runBlocking { update.related?.invoke() } }, null)
+                        ?.map { it.toDetailsMap() }
                 } catch (e: Throwable) {
                     if (e !is UnsupportedOperationException && e !is IllegalStateException && e !is AbstractMethodError && e !is NoSuchMethodError) {
                         throw e
@@ -500,13 +543,16 @@ object AniyomiSourceMethods {
                     } catch (e: Throwable) {
                         if (e is UnsupportedOperationException || e is IllegalStateException || e is AbstractMethodError || e is NoSuchMethodError) {
                             val update = source.getMangaUpdate(manga, emptyList(), fetchDetails = false, fetchChapters = true)
-                            update.chapters
+                            update.chapters()
                         } else {
                             throw e
                         }
                     }
                 }
                 map.putAll(details!!.toDetailsMap())
+                if (!relatedList.isNullOrEmpty()) {
+                    map["related"] = relatedList
+                }
                 chapters!!.forEach { ch ->
                     safe({ ch.memo }, null)?.let { m ->
                         val u = safe({ ch.url }, "")
@@ -870,7 +916,11 @@ object AniyomiSourceMethods {
                     } else {
                         imageUrl
                     }
-                    mapOf("url" to proxyUrl, "headers" to emptyMap<String, String>())
+                    buildMap {
+                        put("url", proxyUrl)
+                        put("headers", emptyMap<String, String>())
+                        page.musicKey?.let { put("musicKey", it) }
+                    }
                 } else {
                     val headersMap = try {
                         if (source is HttpSource) {
@@ -888,7 +938,11 @@ object AniyomiSourceMethods {
                         e.printStackTrace()
                         emptyMap()
                     }
-                    mapOf("url" to imageUrl, "headers" to headersMap)
+                    buildMap {
+                        put("url", imageUrl)
+                        put("headers", headersMap)
+                        page.musicKey?.let { put("musicKey", it) }
+                    }
                 }
             })
         } catch (e: Exception) {
@@ -912,6 +966,41 @@ object AniyomiSourceMethods {
         } catch (e: Exception) {
             System.err.println("[ERROR] fetchNovelPageText failed for source '$className' (url '$url'): ${e.javaClass.simpleName}: ${e.message}")
             ""
+        }
+    }
+
+    suspend fun resolveUrl(className: String, url: String): String {
+        val source = DesktopExtensionLoader.loadedMangaSources[className] ?: return "null"
+        return try {
+            if (source is eu.kanade.tachiyomi.source.ResolvableSource && source.isResolvable(url)) {
+                when (val res = source.resolve(url)) {
+                    is eu.kanade.tachiyomi.source.ResolvableSource.Resource.Manga -> {
+                        val map = res.manga.toDetailsMap().toMutableMap()
+                        if (res.chapter != null) {
+                            map["episodes"] = listOf(res.chapter.toDetailsMap())
+                        }
+                        gson.toJson(map)
+                    }
+                }
+            } else if (source is eu.kanade.tachiyomi.source.online.ResolvableSource) {
+                @Suppress("DEPRECATION")
+                when (source.getUriType(url)) {
+                    eu.kanade.tachiyomi.source.online.UriType.Manga -> {
+                        source.getManga(url)?.let { gson.toJson(it.toDetailsMap()) } ?: "null"
+                    }
+                    eu.kanade.tachiyomi.source.online.UriType.Chapter -> {
+                        source.getChapter(url)?.let { ch ->
+                            gson.toJson(mapOf("title" to ch.name, "url" to ch.url, "episodes" to listOf(ch.toDetailsMap())))
+                        } ?: "null"
+                    }
+                    else -> "null"
+                }
+            } else {
+                "null"
+            }
+        } catch (e: Exception) {
+            System.err.println("[ERROR] resolveUrl failed for source '$className' (url '$url'): ${e.message}")
+            "null"
         }
     }
 

@@ -487,6 +487,13 @@ class AnymexExtensionRuntimeBridgePlugin : FlutterPlugin, ActivityAware {
                             args["action"] as? String,
                             args["value"])
                     }
+                    "resolveUrl" -> {
+                        val args = call.arguments as Map<*, *>
+                        call("aniyomiResolveUrl", ctx,
+                            args["sourceId"] as String,
+                            args["isAnime"] as? Boolean ?: false,
+                            args["url"] as String)
+                    }
                     else -> { withContext(Dispatchers.Main) { result.notImplemented() }; return@launch }
                 }
                 withContext(Dispatchers.Main) { result.success(res) }
@@ -596,6 +603,13 @@ class AnymexExtensionRuntimeBridgePlugin : FlutterPlugin, ActivityAware {
                             args["key"] as String,
                             args["action"] as? String,
                             args["value"])
+                    }
+                    "resolveUrl" -> {
+                        val args = call.arguments as Map<*, *>
+                        call("aniyomiResolveUrl", ctx,
+                            args["sourceId"] as String,
+                            args["isAnime"] as? Boolean ?: false,
+                            args["url"] as String)
                     }
                     else -> { withContext(Dispatchers.Main) { result.notImplemented() }; return@launch }
                 }

@@ -407,6 +407,20 @@ class AniyomiSourceMethods extends SourceMethods {
     });
     return result;
   }
+
+  @override
+  Future<DMedia?> resolveUrl(String url) async {
+    final result = await platform.invokeMethod('resolveUrl', {
+      'sourceId': source.id,
+      'isAnime': isAnime,
+      'url': url,
+    });
+    if (result is! Map) return null;
+    return await compute(
+      DMedia.fromJson,
+      Map<String, dynamic>.from(result),
+    );
+  }
 }
 
 SourcePreference mapToSourcePreference(Map<String, dynamic> json) {

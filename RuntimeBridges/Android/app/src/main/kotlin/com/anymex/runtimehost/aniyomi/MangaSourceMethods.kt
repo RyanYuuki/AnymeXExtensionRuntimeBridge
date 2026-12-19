@@ -138,16 +138,17 @@ class MangaSourceMethods(sourceID: String, langIndex: Int = 0) : AniyomiSourceMe
                     throw e
                 }
             }
-            if (update.chapters.isNotEmpty()) {
-                cachedChapters[smanga.url] = update.chapters
-                update.chapters.forEach { ch ->
+            val resolvedChapters = update.chapters()
+            if (resolvedChapters.isNotEmpty()) {
+                cachedChapters[smanga.url] = resolvedChapters
+                resolvedChapters.forEach { ch ->
                     val memo = ch.memo
                     if (memo != null && memo.isNotEmpty()) {
                         chapterMemoCache[ch.url] = memo
                     }
                 }
             }
-            return update.manga.toSAnime(smanga.url)
+            return update.manga().toSAnime(smanga.url)
         } catch (e: Throwable) {
             Logger.log("getDetails failed: message=${e.message}")
             e.printStackTrace()
@@ -163,8 +164,9 @@ class MangaSourceMethods(sourceID: String, langIndex: Int = 0) : AniyomiSourceMe
         } else {
             try {
                 val update = source.getMangaUpdate(smanga, emptyList(), fetchDetails = false, fetchChapters = true)
-                if (update.chapters.isNotEmpty()) {
-                    update.chapters
+                val resolvedChapters = update.chapters()
+                if (resolvedChapters.isNotEmpty()) {
+                    resolvedChapters
                 } else {
                     source.getChapterList(smanga)
                 }
@@ -318,6 +320,114 @@ class MangaSourceMethods(sourceID: String, langIndex: Int = 0) : AniyomiSourceMe
     }
 
     override fun getHttpSource(): Any? = source as? HttpSource
+
+    private fun SChapter.toRichMap(): Map<String, Any?> {
+        val ch = this
+        val chNum = if (ch.chapter_number >= 0f) ch.chapter_number else findChapterNumber(ch.name) ?: ch.chapter_number
+        val accessType = when (ch.contentAccess) {
+            is SChapter.ContentAccess.Open -> "open"
+            is SChapter.ContentAccess.Unlocked -> "unlocked"
+            is SChapter.ContentAccess.Locked -> "locked"
+            is SChapter.ContentAccess.Scheduled -> "scheduled"
+        }
+        val unlockAtMs = (ch.contentAccess as? SChapter.ContentAccess.Scheduled)?.unlockAt?.toEpochMilliseconds()
+        return buildMap {
+            put("name", ch.name)
+            put("url", normalizeMediaUrl(ch.url, baseUrl))
+            put("date_upload", ch.date_upload)
+            put("episode_number", chNum)
+            put("chapter_number", chNum)
+            put("scanlator", ch.scanlator)
+            if (ch.scanlators.isNotEmpty()) put("scanlators", ch.scanlators)
+            ch.thumbnail?.url?.let { put("thumbnail", it) }
+            ch.volume?.takeIf { it != "nan" }?.let { put("volume", it) }
+            ch.number?.takeIf { it != "nan" }?.let { put("number", it) }
+            ch.language?.let { put("language", it) }
+            put("contentAccess", accessType)
+            if (unlockAtMs != null) put("unlockAt", unlockAtMs)
+            ch.note?.let { put("note", it) }
+            put("hasMusic", ch.hasMusic)
+            if (ch.stats.views != null || ch.stats.likes != null) {
+                put("stats", mapOf("views" to ch.stats.views, "likes" to ch.stats.likes))
+            }
+            val memoStr = ch.memo?.takeIf { it.isNotEmpty() }?.toString()
+            if (memoStr != null) {
+                put("description", memoStr)
+                put("memo", memoStr)
+            }
+        }
+    }
+
+    fun SManga.toRichMap(fallbackUrl: String? = null): Map<String, Any?> {
+        val m = this
+        val resolvedUrl = runCatching { m.url }.getOrNull()?.takeIf { it.isNotBlank() }?.let { normalizeMediaUrl(it, baseUrl) }
+            ?: fallbackUrl?.let { normalizeMediaUrl(it, baseUrl) }
+            ?: ""
+        return buildMap {
+            put("title", runCatching { m.title }.getOrElse { "" })
+            put("url", resolvedUrl)
+            put("cover", runCatching { m.thumbnail_url }.getOrNull()?.takeIf { it.isNotBlank() }?.normalizeUrl())
+            put("artist", runCatching { m.artist }.getOrNull())
+            put("author", runCatching { m.author }.getOrNull())
+            put("description", runCatching { m.description }.getOrNull())
+            put("genre", runCatching { m.genres }.getOrElse { emptyList() })
+            put("status", runCatching { m.status }.getOrDefault(SManga.UNKNOWN))
+            runCatching { m.altTitles }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { put("altTitles", it) }
+            runCatching { m.banner }.getOrNull()?.let { put("banner", it) }
+            runCatching { m.language }.getOrNull()?.let { put("language", it) }
+            runCatching { m.originalLanguage }.getOrNull()?.let { put("originalLanguage", it) }
+            runCatching { m.contentRating }.getOrNull()?.let { put("contentRating", it.name) }
+            runCatching { m.rating }.getOrNull()?.let {
+                put("rating", mapOf("score" to it.score, "votes" to it.votes))
+            }
+            runCatching { m.externalLinks }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { links ->
+                put("externalLinks", links.map { mapOf("label" to it.label, "url" to it.url, "language" to it.language) })
+            }
+            runCatching { m.extraInfo }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { info ->
+                put("extraInfo", info.map { mapOf("label" to it.label, "value" to it.value) })
+            }
+            runCatching { m.trackers }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { trackers ->
+                put("trackers", trackers.mapKeys { it.key.name })
+            }
+            runCatching { m.stats }.getOrNull()?.takeIf { it.views != null || it.likes != null || it.followers != null }?.let {
+                put("stats", mapOf("views" to it.views, "likes" to it.likes, "followers" to it.followers))
+            }
+            runCatching { m.readingMode }.getOrNull()?.let { put("readingMode", it.name) }
+        }
+    }
+
+    suspend fun getRichDetailsMap(media: SAnime): Map<String, Any?> {
+        val smanga = media.toSManga()
+        val update = try {
+            source.getMangaUpdate(smanga, emptyList(), fetchDetails = true, fetchChapters = true)
+        } catch (e: Throwable) {
+            if (e is UnsupportedOperationException || e is IllegalStateException || e is AbstractMethodError || e is NoSuchMethodError) {
+                val d = source.getMangaDetails(smanga)
+                val c = try { source.getChapterList(smanga) } catch (_: Throwable) { emptyList() }
+                eu.kanade.tachiyomi.source.model.SMangaUpdate(d, c)
+            } else {
+                throw e
+            }
+        }
+        val resolvedManga = update.manga()
+        val resolvedChapters = update.chapters()
+        if (resolvedChapters.isNotEmpty()) {
+            cachedChapters[smanga.url] = resolvedChapters
+            resolvedChapters.forEach { ch ->
+                val memo = ch.memo
+                if (memo != null && memo.isNotEmpty()) {
+                    chapterMemoCache[ch.url] = memo
+                }
+            }
+        }
+        val relatedList = runCatching { update.related?.invoke() }.getOrNull()?.map { it.toRichMap() }
+        val result = resolvedManga.toRichMap(smanga.url).toMutableMap()
+        if (!relatedList.isNullOrEmpty()) {
+            result["related"] = relatedList
+        }
+        result["episodes"] = resolvedChapters.map { it.toRichMap() }
+        return result
+    }
 
     companion object {
         val chapterMemoCache = ConcurrentHashMap<String, JsonObject>()

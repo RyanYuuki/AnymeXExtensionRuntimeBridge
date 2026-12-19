@@ -539,6 +539,10 @@ object RuntimeBridge {
                 genre = mediaMap["genre"] as? String
             }
             
+            if (!isAnime && m is com.anymex.runtimehost.aniyomi.MangaSourceMethods) {
+                return@async m.getRichDetailsMap(anime)
+            }
+
             val details = m.getDetails(anime)
             val eps = if (isAnime) m.getEpisodeList(anime) else m.getChapterList(anime)
 
@@ -820,7 +824,11 @@ object RuntimeBridge {
                     } else {
                         imageUrl
                     }
-                    mapOf("url" to proxyUrl, "headers" to emptyMap<String, String>())
+                    mapOf(
+                        "url" to proxyUrl,
+                        "headers" to emptyMap<String, String>(),
+                        if (page.musicKey != null) "musicKey" to page.musicKey else "musicKey" to null,
+                    ).filterValues { it != null }
                 } else {
                     val headersMap = try {
                         if (httpSource != null) {
@@ -837,7 +845,11 @@ object RuntimeBridge {
                         Log.e("RuntimeBridge", "Error getting imageRequest headers: ${e.message}", e)
                         emptyMap()
                     }
-                    mapOf("url" to imageUrl, "headers" to headersMap)
+                    buildMap {
+                        put("url", imageUrl)
+                        put("headers", headersMap)
+                        page.musicKey?.let { put("musicKey", it) }
+                    }
                 }
             }
         }
@@ -1440,6 +1452,76 @@ object RuntimeBridge {
         val fallbackRegex = Regex("""(\d+(\.\d+)?)""")
         val epVal = fallbackRegex.find(cleanName)?.groupValues?.get(1)?.toFloatOrNull() ?: -1f
         return Pair(epVal, season)
+    }
+
+    @JvmStatic
+    fun aniyomiResolveUrl(
+        context: Context,
+        sourceId: String,
+        isAnime: Boolean,
+        url: String,
+    ): Map<String, Any?>? {
+        val m = media(context, sourceId, isAnime)
+        val src = m.getHttpSource() ?: return null
+        return runBlocking {
+            if (src is eu.kanade.tachiyomi.source.ResolvableSource && src.isResolvable(url)) {
+                when (val res = src.resolve(url)) {
+                    is eu.kanade.tachiyomi.source.ResolvableSource.Resource.Manga -> {
+                        val map = if (m is com.anymex.runtimehost.aniyomi.MangaSourceMethods) {
+                            m.run { res.manga.toRichMap() }.toMutableMap()
+                        } else {
+                            mutableMapOf<String, Any?>(
+                                "title" to res.manga.title,
+                                "url" to res.manga.url,
+                                "cover" to res.manga.thumbnail_url,
+                            )
+                        }
+                        if (res.chapter != null) {
+                            map["episodes"] = listOf(
+                                mapOf(
+                                    "name" to res.chapter.name,
+                                    "url" to res.chapter.url,
+                                    "episode_number" to res.chapter.chapter_number,
+                                    "scanlator" to res.chapter.scanlator,
+                                )
+                            )
+                        }
+                        map
+                    }
+                }
+            } else if (src is eu.kanade.tachiyomi.source.online.ResolvableSource) {
+                @Suppress("DEPRECATION")
+                when (src.getUriType(url)) {
+                    eu.kanade.tachiyomi.source.online.UriType.Manga -> {
+                        src.getManga(url)?.let { manga ->
+                            if (m is com.anymex.runtimehost.aniyomi.MangaSourceMethods) {
+                                m.run { manga.toRichMap() }
+                            } else {
+                                mapOf("title" to manga.title, "url" to manga.url, "cover" to manga.thumbnail_url)
+                            }
+                        }
+                    }
+                    eu.kanade.tachiyomi.source.online.UriType.Chapter -> {
+                        src.getChapter(url)?.let { ch ->
+                            mapOf(
+                                "title" to ch.name,
+                                "url" to ch.url,
+                                "episodes" to listOf(
+                                    mapOf(
+                                        "name" to ch.name,
+                                        "url" to ch.url,
+                                        "episode_number" to ch.chapter_number,
+                                    )
+                                )
+                            )
+                        }
+                    }
+                    else -> null
+                }
+            } else {
+                null
+            }
+        }
     }
 
     @JvmStatic

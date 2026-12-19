@@ -43,4 +43,6 @@ abstract class SourceMethods {
   Future<List<SourcePreference>> getPreference();
 
   Future<bool> setPreference(SourcePreference pref, dynamic value);
+
+  Future<DMedia?> resolveUrl(String url) async => null;
 }

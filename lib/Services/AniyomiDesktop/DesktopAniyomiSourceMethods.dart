@@ -424,4 +424,23 @@ class DesktopAniyomiSourceMethods extends SourceMethods {
       Logger.log("AnymeX Bridge: Failed to stop desktop http server: $e");
     }
   }
+
+  @override
+  Future<DMedia?> resolveUrl(String url) async {
+    try {
+      final result = await BridgeDispatcher().invokeMethod('resolveUrl', {
+        'sourceId': source.id,
+        'isAnime': isAnime,
+        'url': url,
+      });
+      if (result is! Map) return null;
+      return await compute(
+        DMedia.fromJson,
+        Map<String, dynamic>.from(result),
+      );
+    } catch (e) {
+      Logger.log("AnymeX Bridge: Failed to resolveUrl for ${source.name}: $e");
+      return null;
+    }
+  }
 }

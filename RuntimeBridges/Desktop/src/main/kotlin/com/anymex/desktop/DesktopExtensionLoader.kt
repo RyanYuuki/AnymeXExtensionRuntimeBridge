@@ -261,6 +261,11 @@ object DesktopExtensionLoader {
                 val result = AniyomiSourceMethods.savePreference(sourceId, key, actualValue, isAnime)
                 if (result == "success") "true" else "false"
             }
+            "resolveUrl" -> {
+                val sourceId = getSafeString("sourceId")
+                val url = getSafeString("url")
+                AniyomiSourceMethods.resolveUrl(sourceId, url)
+            }
             "csLoadExtensions" -> {
                 val path = getSafeString("folderPath")
                 com.anymex.desktop.cloudstream.CloudStreamExtensionLoader.loadExtensions(path)
