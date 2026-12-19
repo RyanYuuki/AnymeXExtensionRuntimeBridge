@@ -4,19 +4,46 @@ import android.net.Uri
 import eu.kanade.tachiyomi.network.ProgressListener
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 
 @Serializable
 open class Page(
-    val index: Int,
     val url: String = "",
     var imageUrl: String? = null,
-    @Transient var uri: Uri? = null, // Deprecated but can't be deleted due to extensions
+    var musicKey: String? = null,
 ) : ProgressListener {
+
+    @SerialName("index")
+    private var legacyIndex: Int? = null
+
+    @Deprecated("Not used by the app")
+    open val index: Int
+        get() = legacyIndex ?: 0
 
     val number: Int
         get() = index + 1
+
+    @Deprecated("Not used by sources")
+    @Transient
+    var uri: Uri? = null
+
+    constructor(index: Int, url: String, imageUrl: String?, musicKey: String?) : this(url, imageUrl, musicKey) {
+        legacyIndex = index
+    }
+
+    @Suppress("DEPRECATION")
+    @Deprecated("The app doesn't utilize the index and uri fields", ReplaceWith("Page(url, imageUrl)"))
+    constructor(
+        index: Int,
+        url: String = "",
+        imageUrl: String? = null,
+        uri: Uri? = null,
+    ) : this(url, imageUrl) {
+        legacyIndex = index
+        this.uri = uri
+    }
 
     @Transient
     private val _statusFlow = MutableStateFlow(State.QUEUE)
