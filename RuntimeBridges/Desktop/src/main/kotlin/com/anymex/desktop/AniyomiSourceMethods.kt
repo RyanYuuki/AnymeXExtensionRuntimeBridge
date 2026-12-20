@@ -319,7 +319,11 @@ object AniyomiSourceMethods {
                         System.err.println("[WARN] AnimeCatalogueSource not found for ID: '$className'. Available: ${DesktopExtensionLoader.loadedAnimeSources.keys}")
                         return "{\"list\": [], \"hasNextPage\": false}"
                     }
-                val filters = try { source.getFilterList() } catch (t: Throwable) { eu.kanade.tachiyomi.animesource.model.AnimeFilterList() }
+                val filters = try { source.getFilterList() } catch (t: Throwable) {
+                    System.err.println("[WARN] getFilterList failed for anime source '$className': ${t.javaClass.simpleName}: ${t.message}")
+                    t.printStackTrace()
+                    eu.kanade.tachiyomi.animesource.model.AnimeFilterList()
+                }
                 if (filtersJson != null) {
                     applyAnimeFilters(filters, filtersJson)
                 }
@@ -331,17 +335,105 @@ object AniyomiSourceMethods {
                         System.err.println("[WARN] CatalogueSource (Manga) not found for ID: '$className'. Available: ${DesktopExtensionLoader.loadedMangaSources.keys}")
                         return "{\"list\": [], \"hasNextPage\": false}"
                     }
-                val filters = try { source.getFilterList() } catch (t: Throwable) { eu.kanade.tachiyomi.source.model.FilterList() }
+                val filters = try { source.getFilterList() } catch (t: Throwable) {
+                    System.err.println("[WARN] getFilterList failed for manga source '$className': ${t.javaClass.simpleName}: ${t.message}")
+                    t.printStackTrace()
+                    eu.kanade.tachiyomi.source.model.FilterList()
+                }
                 if (filtersJson != null) {
                     applyMangaFilters(filters, filtersJson)
                 }
-                val result = source.getSearchManga(page, query, filters)
+                val result = try {
+                    source.getSearchManga(page, query, filters)
+                } catch (e: NoSuchElementException) {
+                    retrySearchWithRepairedFilters(source, page, query, filters) ?: throw e
+                }
                 gson.toJson(mapOf("list" to result.mangas.map { it.toDetailsMap() }, "hasNextPage" to result.hasNextPage))
             }
         } catch (e: Exception) {
             System.err.println("[ERROR] search failed for source '$className' (query '$query', page $page, isAnime: $anime): ${e.javaClass.simpleName}: ${e.message}")
             e.printStackTrace()
             gson.toJson(mapOf("list" to emptyList<Any>(), "hasNextPage" to false, "error" to (e.message ?: e.javaClass.simpleName)))
+        }
+    }
+
+    private suspend fun retrySearchWithRepairedFilters(
+        source: CatalogueSource,
+        page: Int,
+        query: String,
+        filters: eu.kanade.tachiyomi.source.model.FilterList
+    ): eu.kanade.tachiyomi.source.model.MangasPage? {
+        return try {
+            val plainSelects = filters.list.filter { it.javaClass == eu.kanade.tachiyomi.source.model.Filter.Select::class.java }
+            if (plainSelects.isEmpty()) {
+                System.err.println("[DEBUG] repairFilters: no plain Filter.Select in ${filters.list.map { it.javaClass.name }}")
+                return null
+            }
+            val loader = source.javaClass.classLoader ?: return null
+            val jarFiles = mutableListOf<java.io.File>()
+            source.javaClass.protectionDomain?.codeSource?.location?.let { loc ->
+                try {
+                    val f = java.io.File(loc.toURI())
+                    if (f.isFile) jarFiles.add(f)
+                } catch (_: Throwable) {}
+            }
+            if (jarFiles.isEmpty() && loader is java.net.URLClassLoader) {
+                for (url in loader.urLs) {
+                    try {
+                        val f = java.io.File(url.toURI())
+                        if (f.isFile) jarFiles.add(f)
+                    } catch (_: Throwable) {}
+                }
+            }
+            if (jarFiles.isEmpty()) return null
+            val existingClasses = filters.list.mapTo(mutableSetOf()) { it.javaClass }
+            val candidates = mutableListOf<eu.kanade.tachiyomi.source.model.Filter.Select<*>>()
+            for (jarFile in jarFiles) {
+                java.util.jar.JarFile(jarFile).use { jar ->
+                    val entries = jar.entries()
+                    while (entries.hasMoreElements()) {
+                        val name = entries.nextElement().name
+                        if (!name.endsWith(".class") || name.contains('$')) continue
+                        val className = name.removeSuffix(".class").replace('/', '.')
+                        if (className.startsWith("eu.kanade.tachiyomi.") || className.startsWith("kotlin.") || className.startsWith("kotlinx.")) continue
+                        val cls = try { Class.forName(className, false, loader) } catch (_: Throwable) { continue }
+                        if (cls in existingClasses) continue
+                        if (cls.superclass != eu.kanade.tachiyomi.source.model.Filter.Select::class.java) continue
+                        val instance = try {
+                            val ctor = cls.getDeclaredConstructor()
+                            ctor.isAccessible = true
+                            ctor.newInstance() as? eu.kanade.tachiyomi.source.model.Filter.Select<*>
+                        } catch (_: Throwable) {
+                            null
+                        }
+                        if (instance != null) {
+                            candidates.add(instance)
+                        }
+                    }
+                }
+            }
+            if (candidates.isEmpty()) return null
+            for (candidate in candidates) {
+                val baseList = filters.list.toMutableList()
+                val idx = baseList.indexOfFirst { it.javaClass == eu.kanade.tachiyomi.source.model.Filter.Select::class.java }
+                if (idx >= 0) {
+                    val orig = baseList[idx] as eu.kanade.tachiyomi.source.model.Filter.Select<*>
+                    candidate.state = orig.state
+                    baseList[idx] = candidate
+                } else {
+                    baseList.add(candidate)
+                }
+                val repaired = eu.kanade.tachiyomi.source.model.FilterList(baseList)
+                try {
+                    return source.getSearchManga(page, query, repaired)
+                } catch (e: NoSuchElementException) {
+                    System.err.println("[DEBUG] repairFilters: retry with ${candidate.javaClass.name} still threw NoSuchElementException")
+                }
+            }
+            null
+        } catch (t: Throwable) {
+            System.err.println("[DEBUG] repairFilters: outer error: $t")
+            null
         }
     }
 
@@ -847,12 +939,12 @@ object AniyomiSourceMethods {
                 if (restoredMemo == null) {
                     restoredMemo = chapterMemoCache[url] ?: chapterMemoCache[name]
                 }
-                this.memo = restoredMemo
+                this.memo = restoredMemo ?: kotlinx.serialization.json.JsonObject(emptyMap())
             }
             val pages = try {
                 source.getPageList(chapter)
             } catch (e: Exception) {
-                if (e.message?.contains("Refresh Chapter List", ignoreCase = true) == true && chapter.memo == null) {
+                if (e.message?.contains("Refresh Chapter List", ignoreCase = true) == true && chapter.memo?.isEmpty() != false) {
                     val slug = url.removePrefix("/").substringBefore("/").takeIf { it.isNotBlank() }
                     if (slug != null) {
                         chapter.memo = buildJsonObject {
@@ -1281,6 +1373,9 @@ object AniyomiSourceMethods {
                 explicitNulls = false
             }
         }
+        Injekt.addSingletonFactory<kotlinx.serialization.protobuf.ProtoBuf> {
+            kotlinx.serialization.protobuf.ProtoBuf.Default
+        }
 
         initialized = true
         System.err.println("Desktop Runtime initialized!")
@@ -1566,13 +1661,21 @@ object AniyomiSourceMethods {
             if (isAnime) {
                 val source = DesktopExtensionLoader.loadedAnimeSources[className] as? AnimeCatalogueSource
                     ?: return "[]"
-                val filterList = try { source.getFilterList() } catch (e: Throwable) { return "[]" }
+                val filterList = try { source.getFilterList() } catch (e: Throwable) {
+                    System.err.println("[WARN] getFilterList failed for anime source '$className': ${e.javaClass.simpleName}: ${e.message}")
+                    e.printStackTrace()
+                    return "[]"
+                }
                 val serialized = filterList.list.map { serializeAnimeFilter(it) }
                 gson.toJson(serialized)
             } else {
                 val source = DesktopExtensionLoader.loadedMangaSources[className] as? CatalogueSource
                     ?: return "[]"
-                val filterList = try { source.getFilterList() } catch (e: Throwable) { return "[]" }
+                val filterList = try { source.getFilterList() } catch (e: Throwable) {
+                    System.err.println("[WARN] getFilterList failed for manga source '$className': ${e.javaClass.simpleName}: ${e.message}")
+                    e.printStackTrace()
+                    return "[]"
+                }
                 val serialized = filterList.list.map { serializeMangaFilter(it) }
                 gson.toJson(serialized)
             }

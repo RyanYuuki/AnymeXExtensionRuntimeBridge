@@ -110,6 +110,9 @@ object RuntimeBridge {
                     explicitNulls = false
                 }
             }
+            Injekt.addSingletonFactory<kotlinx.serialization.protobuf.ProtoBuf> {
+                kotlinx.serialization.protobuf.ProtoBuf.Default
+            }
 
             DataStore.init(context.applicationContext)
             AcraApplication.context = context.applicationContext

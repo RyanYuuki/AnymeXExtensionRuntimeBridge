@@ -6,7 +6,10 @@ sealed class Filter<T>(val name: String, var state: T) {
     open class Select<V>(name: String, val values: Array<V>, state: Int = 0) : Filter<Int>(
         name,
         state,
-    )
+    ) {
+        @Suppress("UNCHECKED_CAST")
+        constructor() : this("", emptyArray<Any>() as Array<V>, 0)
+    }
     open class Text(name: String, state: String = "") : Filter<String>(name, state)
     open class CheckBox(name: String, state: Boolean = false) : Filter<Boolean>(name, state)
     open class TriState(name: String, state: Int = STATE_IGNORE) : Filter<Int>(name, state) {
