@@ -38,7 +38,9 @@ class SidecarBridge {
   Future<String> _prepareLaunchJarPath(String bridgeJarPath) async {
     if (!Platform.isWindows) return bridgeJarPath;
     try {
-      final sourceFile = File(bridgeJarPath);
+      final pendingFile = File('$bridgeJarPath.pending');
+      final originalFile = File(bridgeJarPath);
+      final sourceFile = await pendingFile.exists() ? pendingFile : originalFile;
       if (!await sourceFile.exists()) return bridgeJarPath;
 
       final stat = await sourceFile.stat();

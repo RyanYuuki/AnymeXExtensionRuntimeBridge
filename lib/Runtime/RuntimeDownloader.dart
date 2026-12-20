@@ -449,7 +449,7 @@ class RuntimeDownloader {
           '-Command',
           r"$dir = $env:ANYMEX_LOCK_DIR; $name = $env:ANYMEX_LOCK_NAME; "
               r"Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | "
-              r"Where-Object { $_.Name -ieq 'java.exe' -and $_.CommandLine -and $_.CommandLine.IndexOf($dir, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 -and $_.CommandLine.IndexOf($name, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 } | "
+              r"Where-Object { $_.Name -ieq 'java.exe' -and $_.CommandLine -and $_.CommandLine.IndexOf($dir, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 -and ($_.CommandLine.IndexOf($name, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 -or $_.CommandLine.IndexOf('.runtime_cache', [System.StringComparison]::OrdinalIgnoreCase) -ge 0) } | "
               r"ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
         ],
         environment: {
@@ -486,7 +486,7 @@ class RuntimeDownloader {
       }
     }
 
-    if (Platform.isWindows && isDesktopJar && await File(savePath).exists()) {
+    if (Platform.isWindows && isDesktopJar) {
       final pendingFile = File('$savePath.pending');
       if (await pendingFile.exists()) {
         try {
