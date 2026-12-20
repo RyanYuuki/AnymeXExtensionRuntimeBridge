@@ -85,6 +85,14 @@ class MangayomiExtensions extends Extension {
     return filtered;
   }
 
+  static bool _looksLikeJson(List<int> bytes) {
+    for (final b in bytes) {
+      if (b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D) continue;
+      return b == 0x7B || b == 0x5B;
+    }
+    return false;
+  }
+
   static List<int> _decompressIfGzipped(List<int> bytes) {
     if (bytes.length >= 2 && bytes[0] == 0x1F && bytes[1] == 0x8B) {
       try {
@@ -104,6 +112,10 @@ class MangayomiExtensions extends Extension {
       }
 
       final bytes = _decompressIfGzipped(res.bodyBytes);
+      if (!_looksLikeJson(bytes)) {
+        Logger.log("Skipping non-JSON repo in Mangayomi: ${repo.url}");
+        return const [];
+      }
       final body = utf8.decode(bytes);
 
       final parsed = await compute(
@@ -269,16 +281,19 @@ class MangayomiExtensions extends Extension {
         throw Exception("Failed to fetch repo");
       }
 
-      final repo = Repo(url: repoUrl, managerId: id);
-      final updatedRepos = List<Repo>.from(repos)..add(repo);
-
-      _saveRepos(updatedRepos, type);
       final bytes = _decompressIfGzipped(res.bodyBytes);
+      if (!_looksLikeJson(bytes)) {
+        throw Exception("Invalid Mangayomi repo format (expected JSON)");
+      }
       final body = utf8.decode(bytes);
       final parsed = await compute(
         _parseExtensions,
         (body, repoUrl, type, id),
       );
+
+      final repo = Repo(url: repoUrl, managerId: id);
+      final updatedRepos = List<Repo>.from(repos)..add(repo);
+      _saveRepos(updatedRepos, type);
 
       final rx = getAvailableRx(type);
       final existing = rx.value;
