@@ -1,12 +1,12 @@
 {
   "stable": {
-    "version": "v2.7.8",
-    "apkUrl": "https://github.com/RyanYuuki/AnymeXExtensionRuntimeBridge/releases/download/v2.7.8/anymex_runtime_host.apk",
-    "jarUrl": "https://github.com/RyanYuuki/AnymeXExtensionRuntimeBridge/releases/download/v2.7.8/anymex_desktop_runtime.jar"
+    "version": "v2.8.0",
+    "apkUrl": "https://github.com/RyanYuuki/AnymeXExtensionRuntimeBridge/releases/download/v2.8.0/anymex_runtime_host.apk",
+    "jarUrl": "https://github.com/RyanYuuki/AnymeXExtensionRuntimeBridge/releases/download/v2.8.0/anymex_desktop_runtime.jar"
   },
   "beta": {
-    "version": "v2.7.8",
-    "apkUrl": "https://github.com/RyanYuuki/AnymeXExtensionRuntimeBridge/releases/download/v2.7.8/anymex_runtime_host.apk",
-    "jarUrl": "https://github.com/RyanYuuki/AnymeXExtensionRuntimeBridge/releases/download/v2.7.8/anymex_desktop_runtime.jar"
+    "version": "v2.8.0",
+    "apkUrl": "https://github.com/RyanYuuki/AnymeXExtensionRuntimeBridge/releases/download/v2.8.0/anymex_runtime_host.apk",
+    "jarUrl": "https://github.com/RyanYuuki/AnymeXExtensionRuntimeBridge/releases/download/v2.8.0/anymex_desktop_runtime.jar"
   }
 }
