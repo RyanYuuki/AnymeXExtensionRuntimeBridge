@@ -344,4 +344,7 @@ class MangayomiSourceMethods implements SourceMethods {
 
   @override
   Future<void> stopHttpServer() async {}
+
+  @override
+  Future<DMedia?> resolveUrl(String url) async => null;
 }
