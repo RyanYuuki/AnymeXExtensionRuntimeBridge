@@ -162,7 +162,7 @@ Future<String> _toHttpResponse(http.Client client, String method, List args) asy
 
   if (!headers.keys.any((k) => k.toLowerCase() == 'user-agent')) {
     headers['User-Agent'] =
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36';
   }
   if (!headers.keys.any((k) => k.toLowerCase() == 'accept')) {
     headers['Accept'] = 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8';

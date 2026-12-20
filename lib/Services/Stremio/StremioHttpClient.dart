@@ -7,7 +7,7 @@ class StremioHttpClient {
   static final Map<String, Future<String>> _inFlightRequests = {};
 
   static const String defaultUserAgent =
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Stremio/4.4.168';
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36 Stremio/4.4.168';
 
   static String normalizeManifestUrl(String rawUrl) {
     var trimmed = rawUrl.trim();

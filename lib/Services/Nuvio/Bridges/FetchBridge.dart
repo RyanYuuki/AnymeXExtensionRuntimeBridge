@@ -1,12 +1,13 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import '../../../AnymeXBridge.dart';
 import '../../Mangayomi/http/m_client.dart';
 
 class FetchBridge {
   static final http.Client _client = MClient.init();
 
   static const String defaultUserAgent =
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36';
 
   static Future<String> executeFetch(
     String url,
@@ -40,7 +41,10 @@ class FetchBridge {
       final request = http.Request(method, uri);
       request.followRedirects = followRedirects;
 
-      request.headers['User-Agent'] = defaultUserAgent;
+      final syncedUA = AnymeXRuntimeBridge.userAgentMap[uri.host] ??
+          AnymeXRuntimeBridge.userAgentMap[uri.host.replaceFirst('www.', '')];
+      request.headers['User-Agent'] =
+          (syncedUA != null && syncedUA.isNotEmpty) ? syncedUA : defaultUserAgent;
 
       if (headersJson.isNotEmpty && headersJson != '{}') {
         try {
