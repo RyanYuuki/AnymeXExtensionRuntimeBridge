@@ -547,9 +547,41 @@ object RuntimeBridge {
             }
 
             val details = m.getDetails(anime)
-            val eps = if (isAnime) m.getEpisodeList(anime) else m.getChapterList(anime)
+            var seasonsList: List<Map<String, Any?>>? = null
+            val mappedEpisodes: List<Map<String, Any?>>
 
-            mapOf(
+            if (isAnime && details.fetch_type == eu.kanade.tachiyomi.animesource.model.FetchType.Seasons) {
+                val rawSeasons = try {
+                    m.getSeasonList(details)
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+                if (rawSeasons.isNotEmpty()) {
+                    seasonsList = rawSeasons.mapIndexed { index, seasonAnime ->
+                        val sNum = resolveSeasonNumber(seasonAnime, index)
+                        mapOf(
+                            "season_number" to sNum,
+                            "title" to seasonAnime.title,
+                            "url" to seasonAnime.url,
+                            "cover" to seasonAnime.thumbnail_url,
+                            "banner" to seasonAnime.background_url,
+                            "fetch_type" to seasonAnime.fetch_type.name
+                        )
+                    }
+                    val firstSeason = rawSeasons.first()
+                    val firstSeasonNum = resolveSeasonNumber(firstSeason, 0)
+                    val firstEps = resolveEpisodesForSeason(m, firstSeason, 0)
+                    mappedEpisodes = firstEps.map { mapEpisodeToMap(it, firstSeasonNum) }
+                } else {
+                    val eps = m.getEpisodeList(anime)
+                    mappedEpisodes = eps.map { mapEpisodeToMap(it) }
+                }
+            } else {
+                val eps = if (isAnime) m.getEpisodeList(anime) else m.getChapterList(anime)
+                mappedEpisodes = eps.map { mapEpisodeToMap(it) }
+            }
+
+            val result = mutableMapOf<String, Any?>(
                 "title" to anime.title,
                 "url" to anime.url,
                 "cover" to anime.thumbnail_url,
@@ -558,31 +590,43 @@ object RuntimeBridge {
                 "description" to details.description,
                 "genre" to details.getGenres(),
                 "status" to details.status,
-                "episodes" to eps.map {
-                    val parsed = parseEpisodeInfoFromName(it.name)
-                    val seasonNum = parsed.second
-                    val epNum = if (it.episode_number != -1f) {
-                        it.episode_number
-                    } else if (parsed.first >= 0f) {
-                        parsed.first
-                    } else if (it.name.contains("oneshot", ignoreCase = true)) {
-                        1f
-                    } else {
-                        -1f
-                    }
-                    
-                    mapOf(
-                        "name" to it.name,
-                        "url" to it.url,
-                        "date_upload" to it.date_upload,
-                        "episode_number" to epNum,
-                        "season" to seasonNum,
-                        "scanlator" to it.scanlator,
-                        "description" to it.summary,
-                        "memo" to it.summary
-                    )
-                }
+                "episodes" to mappedEpisodes
             )
+            if (seasonsList != null) {
+                result["seasons"] = seasonsList
+            }
+            result
+        }
+        if (token != null) activeRequests[token] = job
+        return try {
+            runBlocking { job.await() }
+        } finally {
+            if (token != null) activeRequests.remove(token)
+        }
+    }
+
+    @JvmStatic
+    @JvmOverloads
+    fun getSeasonEpisodes(
+        context: Context,
+        sourceId: String,
+        seasonMap: Map<String, Any?>,
+        parameters: Map<String, Any?>? = null
+    ): List<Map<String, Any?>> {
+        val token = parameters?.get("token") as? String
+        val job = scope.async {
+            val m = media(context, sourceId, true)
+            m.parameters = parameters
+            val rawUrl = seasonMap["url"] as? String ?: ""
+            val title = seasonMap["title"] as? String ?: ""
+            val seasonNumStr = (seasonMap["seasonNumber"] ?: seasonMap["season_number"] ?: seasonMap["season"])?.toString()?.takeIf { it.isNotBlank() }
+            val seasonAnime = SAnime.create().apply {
+                this.title = title
+                this.url = normalizeMediaUrl(rawUrl, m.baseUrl)
+            }
+            val resolvedSeason = seasonNumStr ?: parseSeasonFromText(title)?.toString()
+            val eps = resolveEpisodesForSeason(m, seasonAnime, 0)
+            eps.map { mapEpisodeToMap(it, resolvedSeason) }
         }
         if (token != null) activeRequests[token] = job
         return try {
@@ -1438,10 +1482,75 @@ object RuntimeBridge {
         "initialized" to it.initialized
     )
 
+    private suspend fun resolveEpisodesForSeason(
+        m: com.anymex.runtimehost.aniyomi.AniyomiSourceMethods,
+        seasonAnime: SAnime,
+        depth: Int
+    ): List<eu.kanade.tachiyomi.animesource.model.SEpisode> {
+        if (depth >= 3) return emptyList()
+        if (seasonAnime.fetch_type == eu.kanade.tachiyomi.animesource.model.FetchType.Seasons) {
+            val nested = try { m.getSeasonList(seasonAnime) } catch (_: Throwable) { emptyList() }
+            if (nested.isNotEmpty()) {
+                return resolveEpisodesForSeason(m, nested.first(), depth + 1)
+            }
+        }
+        return try {
+            m.getEpisodeList(seasonAnime)
+        } catch (_: Throwable) {
+            val nested = try { m.getSeasonList(seasonAnime) } catch (_: Throwable) { emptyList() }
+            if (nested.isNotEmpty()) resolveEpisodesForSeason(m, nested.first(), depth + 1) else emptyList()
+        }
+    }
+
+    private fun resolveSeasonNumber(seasonAnime: SAnime, index: Int): String {
+        val sn = seasonAnime.season_number
+        if (sn >= 0.0) {
+            return if (sn == sn.toInt().toDouble()) sn.toInt().toString() else sn.toString()
+        }
+        return parseSeasonFromText(seasonAnime.title)?.toString() ?: (index + 1).toString()
+    }
+
+    private fun mapEpisodeToMap(
+        it: eu.kanade.tachiyomi.animesource.model.SEpisode,
+        defaultSeason: String? = null
+    ): Map<String, Any?> {
+        val parsed = parseEpisodeInfoFromName(it.name)
+        val seasonNum = parsed.second?.toString()
+            ?: parseSeasonFromText(it.scanlator)?.toString()
+            ?: defaultSeason
+        val epNum = if (it.episode_number != -1f) {
+            it.episode_number
+        } else if (parsed.first >= 0f) {
+            parsed.first
+        } else if (it.name.contains("oneshot", ignoreCase = true)) {
+            1f
+        } else {
+            -1f
+        }
+        return mapOf(
+            "name" to it.name,
+            "url" to it.url,
+            "date_upload" to it.date_upload,
+            "episode_number" to epNum,
+            "season" to seasonNum,
+            "scanlator" to it.scanlator,
+            "description" to it.summary,
+            "memo" to it.summary
+        )
+    }
+
+    private fun parseSeasonFromText(text: String?): Int? {
+        if (text.isNullOrBlank()) return null
+        val sRegex = Regex("""(?i)\b(?:s|season)\s*(\d+)\b""")
+        sRegex.find(text)?.groupValues?.get(1)?.toIntOrNull()?.let { return it }
+        val ordRegex = Regex("""(?i)\b(\d+)(?:st|nd|rd|th)\s+season\b""")
+        return ordRegex.find(text)?.groupValues?.get(1)?.toIntOrNull()
+    }
+
     private fun parseEpisodeInfoFromName(name: String): Pair<Float, Int?> {
         val seasonRegex = Regex("""(?i)\b(?:s|season)\s*(\d+)""")
         val seasonMatch = seasonRegex.find(name)
-        val season = seasonMatch?.groupValues?.get(1)?.toIntOrNull()
+        val season = seasonMatch?.groupValues?.get(1)?.toIntOrNull() ?: parseSeasonFromText(name)
 
         val cleanName = if (seasonMatch != null) name.replace(seasonMatch.value, "") else name
 

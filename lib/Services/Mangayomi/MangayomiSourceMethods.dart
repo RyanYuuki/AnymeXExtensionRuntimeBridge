@@ -2,8 +2,9 @@ import 'package:flutter/foundation.dart';
 
 import '../../Extensions/SourceMethods.dart';
 import '../../Logger.dart';
-import '../../Models/DEpisode.dart';
-import '../../Models/DMedia.dart';
+import '../../Models/XEpisode.dart';
+import '../../Models/XMedia.dart';
+import '../../Models/XSeason.dart';
 import '../../Models/Page.dart';
 import '../../Models/Pages.dart';
 import '../../Models/Source.dart';
@@ -26,18 +27,23 @@ class MangayomiSourceMethods implements SourceMethods {
   MangayomiSourceMethods(Source source) : source = source as MSource;
 
   @override
-  Future<DMedia> getDetail(DMedia media, {SourceParams? parameters}) async {
+  Future<List<XEpisode>> getSeasonEpisodes(XSeason season,
+          {SourceParams? parameters}) async =>
+      const [];
+
+  @override
+  Future<XMedia> getDetail(XMedia media, {SourceParams? parameters}) async {
     try {
       final data = await getCachedExtensionService(source).getDetail(media.url!);
 
-      DMedia createMediaData(Map<String, dynamic> args) {
-        final media = args['media'] as DMedia;
+      XMedia createMediaData(Map<String, dynamic> args) {
+        final media = args['media'] as XMedia;
         final data = args['data'] as MManga;
 
         final episodes = data.chapters
             ?.where((e) => e.name != null && e.url != null)
             .map(
-              (e) => DEpisode(
+              (e) => XEpisode(
                 name: e.name!,
                 url: e.url!,
                 episodeNumber: ChapterRecognition.parseChapterNumber(
@@ -49,7 +55,7 @@ class MangayomiSourceMethods implements SourceMethods {
               ),
             )
             .toList();
-        return DMedia(
+        return XMedia(
           title: media.title,
           url: media.url,
           cover: media.cover,
@@ -216,7 +222,7 @@ class MangayomiSourceMethods implements SourceMethods {
   }
 
   @override
-  Future<List<PageUrl>> getPageList(DEpisode episode,
+  Future<List<PageUrl>> getPageList(XEpisode episode,
       {SourceParams? parameters}) async {
     try {
       final data = await getCachedExtensionService(source).getPageList(episode.url!);
@@ -228,7 +234,7 @@ class MangayomiSourceMethods implements SourceMethods {
   }
 
   @override
-  Future<List<Video>> getVideoList(DEpisode episode,
+  Future<List<Video>> getVideoList(XEpisode episode,
       {SourceParams? parameters}) async {
     try {
       final data = await getCachedExtensionService(source).getVideoList(episode.url!);
@@ -318,10 +324,10 @@ class MangayomiSourceMethods implements SourceMethods {
     return true;
   }
 
-  List<DMedia> _mapMediaList(List<dynamic> list) {
+  List<XMedia> _mapMediaList(List<dynamic> list) {
     return list
         .map(
-          (e) => DMedia(
+          (e) => XMedia(
             title: e.name,
             url: e.link,
             cover: e.imageUrl,
@@ -333,7 +339,7 @@ class MangayomiSourceMethods implements SourceMethods {
   }
 
   @override
-  Stream<Video>? getVideoListStream(DEpisode episode,
+  Stream<Video>? getVideoListStream(XEpisode episode,
           {SourceParams? parameters}) =>
       null;
 
@@ -346,5 +352,5 @@ class MangayomiSourceMethods implements SourceMethods {
   Future<void> stopHttpServer() async {}
 
   @override
-  Future<DMedia?> resolveUrl(String url) async => null;
+  Future<XMedia?> resolveUrl(String url) async => null;
 }

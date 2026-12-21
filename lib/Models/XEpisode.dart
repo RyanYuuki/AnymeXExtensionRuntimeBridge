@@ -1,4 +1,4 @@
-class DEpisode {
+class XEpisode {
   String? url;
   String? name;
   String? dateUpload;
@@ -19,7 +19,7 @@ class DEpisode {
   Map<String, int?>? stats;
   Map<String, String>? sortMap;
 
-  DEpisode({
+  XEpisode({
     this.url,
     this.name,
     this.dateUpload,
@@ -41,7 +41,7 @@ class DEpisode {
     required this.episodeNumber,
   });
 
-  factory DEpisode.fromJson(Map<String, dynamic> json) {
+  factory XEpisode.fromJson(Map<String, dynamic> json) {
     final rawNumber = json['number']?.toString();
     double? episodeNum =
         double.tryParse(json['episodeNumber']?.toString() ?? '') ??
@@ -69,7 +69,7 @@ class DEpisode {
         ? List<String>.from(json['scanlators'])
         : null;
 
-    return DEpisode(
+    return XEpisode(
       url: json['url'],
       name: json['name'],
       dateUpload: json['dateUpload']?.toString() ??
@@ -104,8 +104,8 @@ class DEpisode {
     );
   }
 
-  factory DEpisode.fromCs(Map<String, dynamic> json) {
-    return DEpisode(
+  factory XEpisode.fromCs(Map<String, dynamic> json) {
+    return XEpisode(
         url: json['dataUrl'] ?? json['url'],
         name: json['name'],
         dateUpload: json['dateUpload']?.toString() ??
@@ -149,7 +149,7 @@ class DEpisode {
         if (sortMap != null) 'sortMap': sortMap,
       };
 
-  static int compareByEpisodeNumber(DEpisode a, DEpisode b) {
+  static int compareByEpisodeNumber(XEpisode a, XEpisode b) {
     final aNum = double.tryParse(a.episodeNumber);
     final bNum = double.tryParse(b.episodeNumber);
 

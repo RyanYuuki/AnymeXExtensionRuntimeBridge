@@ -34,7 +34,7 @@ class DesktopAniyomiSourceMethods extends SourceMethods {
   }
 
   @override
-  Future<DMedia> getDetail(DMedia media, {SourceParams? parameters}) async {
+  Future<XMedia> getDetail(XMedia media, {SourceParams? parameters}) async {
     final result = await BridgeDispatcher().invokeMethod('getDetail', {
       'sourceId': source.id,
       'isAnime': isAnime,
@@ -51,13 +51,28 @@ class DesktopAniyomiSourceMethods extends SourceMethods {
     });
 
     final data = await compute(
-      DMedia.fromJson,
+      XMedia.fromJson,
       Map<String, dynamic>.from(result as Map),
     );
 
     print("AnymeX Bridge: getDetail result: ${data.toJson()}");
 
     return data;
+  }
+
+  @override
+  Future<List<XEpisode>> getSeasonEpisodes(XSeason season,
+      {SourceParams? parameters}) async {
+    final result = await BridgeDispatcher().invokeMethod('getSeasonEpisodes', {
+      'sourceId': source.id,
+      'season': season.toJson(),
+      if (parameters != null) 'parameters': parameters.toJson(),
+    });
+    if (result is! List) return const [];
+    return result
+        .whereType<Map>()
+        .map((e) => XEpisode.fromJson(Map<String, dynamic>.from(e)))
+        .toList();
   }
 
   @override
@@ -91,7 +106,7 @@ class DesktopAniyomiSourceMethods extends SourceMethods {
   }
 
   @override
-  Future<List<Video>> getVideoList(DEpisode episode,
+  Future<List<Video>> getVideoList(XEpisode episode,
       {SourceParams? parameters}) async {
     final result = await BridgeDispatcher().invokeMethod('getVideoList', {
       'sourceId': source.id,
@@ -122,7 +137,7 @@ class DesktopAniyomiSourceMethods extends SourceMethods {
   }
 
   @override
-  Stream<Video> getVideoListStream(DEpisode episode,
+  Stream<Video> getVideoListStream(XEpisode episode,
       {SourceParams? parameters}) async* {
     if (Platform.isIOS) {
       final videos = await getVideoList(episode, parameters: parameters);
@@ -162,7 +177,7 @@ class DesktopAniyomiSourceMethods extends SourceMethods {
   }
 
   @override
-  Future<List<PageUrl>> getPageList(DEpisode episode,
+  Future<List<PageUrl>> getPageList(XEpisode episode,
       {SourceParams? parameters}) async {
     final result = await BridgeDispatcher().invokeMethod('getPageList', {
       'sourceId': source.id,
@@ -426,7 +441,7 @@ class DesktopAniyomiSourceMethods extends SourceMethods {
   }
 
   @override
-  Future<DMedia?> resolveUrl(String url) async {
+  Future<XMedia?> resolveUrl(String url) async {
     try {
       final result = await BridgeDispatcher().invokeMethod('resolveUrl', {
         'sourceId': source.id,
@@ -435,7 +450,7 @@ class DesktopAniyomiSourceMethods extends SourceMethods {
       });
       if (result is! Map) return null;
       return await compute(
-        DMedia.fromJson,
+        XMedia.fromJson,
         Map<String, dynamic>.from(result),
       );
     } catch (e) {

@@ -5,7 +5,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import '../../Logger.dart';
-import '../../Models/DEpisode.dart';
+import '../../Models/XEpisode.dart';
 import '../../Models/Source.dart';
 import '../../Models/SourceParams.dart';
 import '../../Extensions/Extensions.dart';
@@ -24,7 +24,7 @@ class DesktopTsundokuSourceMethods extends DesktopAniyomiSourceMethods {
   Future<String?> getNovelContent(String chapterTitle, String chapterId,
       {SourceParams? parameters}) async {
     final episode =
-        DEpisode(name: chapterTitle, url: chapterId, episodeNumber: '0');
+        XEpisode(name: chapterTitle, url: chapterId, episodeNumber: '0');
     final pages = await getPageList(episode, parameters: parameters);
     if (pages.isEmpty) {
       final res = await BridgeDispatcher().invokeMethod('getNovelPageText', {

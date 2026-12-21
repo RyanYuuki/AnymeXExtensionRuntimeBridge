@@ -6,8 +6,8 @@ import 'package:flutter_qjs/js_eval_result.dart';
 
 import '../../Extensions/SourceMethods.dart';
 import '../../Logger.dart';
-import '../../Models/DEpisode.dart';
-import '../../Models/DMedia.dart';
+import '../../Models/XEpisode.dart';
+import '../../Models/XMedia.dart';
 import '../../Models/Page.dart';
 import '../../Models/Pages.dart';
 import '../../Models/Source.dart';
@@ -141,10 +141,10 @@ class SoraSourceMethods extends SourceMethods {
     return false;
   }
 
-  static void _collectEpisodes(dynamic data, List<DEpisode> episodes) {
+  static void _collectEpisodes(dynamic data, List<XEpisode> episodes) {
     void add(Map e, {String? fallback}) {
       episodes.add(
-        DEpisode(
+        XEpisode(
           episodeNumber: e["number"]?.toString() ??
               e["chapter"]?.toString() ??
               fallback ??
@@ -188,7 +188,7 @@ class SoraSourceMethods extends SourceMethods {
     }
   }
 
-  static List<DEpisode> _parseEpisodesResult(dynamic raw) {
+  static List<XEpisode> _parseEpisodesResult(dynamic raw) {
     if (raw is String) {
       try {
         raw = jsonDecode(raw);
@@ -199,15 +199,15 @@ class SoraSourceMethods extends SourceMethods {
       return [];
     }
 
-    final episodes = <DEpisode>[];
+    final episodes = <XEpisode>[];
     _collectEpisodes(raw, episodes);
     return episodes.reversed.toList();
   }
 
   @override
-  Future<DMedia> getDetail(DMedia media, {SourceParams? parameters}) async {
+  Future<XMedia> getDetail(XMedia media, {SourceParams? parameters}) async {
     try {
-      final resultMedia = DMedia(
+      final resultMedia = XMedia(
         title: media.title,
         url: media.url,
         cover: media.cover,
@@ -296,7 +296,7 @@ class SoraSourceMethods extends SourceMethods {
     }
   }
 
-  static List<DMedia> _parseSearchResults(dynamic raw) {
+  static List<XMedia> _parseSearchResults(dynamic raw) {
     if (raw is String) {
       try {
         raw = jsonDecode(raw);
@@ -307,9 +307,9 @@ class SoraSourceMethods extends SourceMethods {
       return [];
     }
 
-    return raw.map<DMedia>((e) {
+    return raw.map<XMedia>((e) {
       final map = Map<String, dynamic>.from(e);
-      return DMedia(
+      return XMedia(
         title: map['title'],
         url: map['href'] ?? map['id'],
         cover: map['image'] ?? map['imageURL'],
@@ -361,14 +361,14 @@ class SoraSourceMethods extends SourceMethods {
   }
 
   @override
-  Future<List<PageUrl>> getPageList(DEpisode episode,
+  Future<List<PageUrl>> getPageList(XEpisode episode,
       {SourceParams? parameters}) async {
     final data = await _call("extractImages", [episode.url]);
     return await compute(_parsePageListResult, data);
   }
 
   @override
-  Future<List<Video>> getVideoList(DEpisode episode,
+  Future<List<Video>> getVideoList(XEpisode episode,
       {SourceParams? parameters}) async {
 
     final data = (await _call("extractStreamUrl", [episode.url]));

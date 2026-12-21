@@ -138,6 +138,17 @@ class AnimeSourceMethods(sourceID: String, langIndex: Int = 0) : AniyomiSourceMe
         return episodes
     }
 
+    override suspend fun getSeasonList(media: SAnime): List<SAnime> {
+        media.url = normalizeMediaUrl(media.url, baseUrl)
+        val seasons = try {
+            source.getSeasonList(media)
+        } catch (e: UnsupportedOperationException) {
+            source.getAnimeSeasonUpdate(media, emptyList(), fetchDetails = false, fetchSeasons = true).seasons
+        }
+        seasons.forEach { it.url = normalizeMediaUrl(it.url, baseUrl) }
+        return seasons
+    }
+
     private fun checkHasHosters(src: AnimeSource): Boolean {
         var current: Class<*>? = src::class.java
         while (current != null) {

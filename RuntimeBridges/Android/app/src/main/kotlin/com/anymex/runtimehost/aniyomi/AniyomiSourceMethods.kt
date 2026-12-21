@@ -53,6 +53,8 @@ interface AniyomiSourceMethods {
      */
     suspend fun getEpisodeList(media: SAnime): List<SEpisode>
 
+    suspend fun getSeasonList(media: SAnime): List<SAnime> = emptyList()
+
     /**
      * Fetches a list of videos for a specific episode.
      *

@@ -135,10 +135,26 @@ object AniyomiSourceMethods {
         return resultMap
     }
 
+    private fun parseSeasonFromText(text: String?): Int? {
+        if (text.isNullOrBlank()) return null
+        val sRegex = Regex("""(?i)\b(?:s|season)\s*(\d+)\b""")
+        sRegex.find(text)?.groupValues?.get(1)?.toIntOrNull()?.let { return it }
+        val ordRegex = Regex("""(?i)\b(\d+)(?:st|nd|rd|th)\s+season\b""")
+        return ordRegex.find(text)?.groupValues?.get(1)?.toIntOrNull()
+    }
+
+    private fun resolveSeasonNumber(seasonAnime: SAnime, index: Int): String {
+        val sn = safe({ seasonAnime.season_number }, -1.0)
+        if (sn >= 0.0) {
+            return if (sn == sn.toInt().toDouble()) sn.toInt().toString() else sn.toString()
+        }
+        return parseSeasonFromText(safe({ seasonAnime.title }, ""))?.toString() ?: (index + 1).toString()
+    }
+
     private fun parseEpisodeInfoFromName(name: String): Pair<Float, Int?> {
         val seasonRegex = Regex("""(?i)\b(?:s|season)\s*(\d+)""")
         val seasonMatch = seasonRegex.find(name)
-        val season = seasonMatch?.groupValues?.get(1)?.toIntOrNull()
+        val season = seasonMatch?.groupValues?.get(1)?.toIntOrNull() ?: parseSeasonFromText(name)
 
         val cleanName = if (seasonMatch != null) name.replace(seasonMatch.value, "") else name
 
@@ -154,10 +170,11 @@ object AniyomiSourceMethods {
         return Pair(epVal, season)
     }
 
-    private fun SEpisode.toDetailsMap(): Map<String, Any> {
+    private fun SEpisode.toDetailsMap(defaultSeason: String? = null): Map<String, Any> {
         val currentName = safe({ name }, "")
+        val scanlatorVal = safe({ scanlator }, "")
         val parsed = parseEpisodeInfoFromName(currentName)
-        val seasonNum = parsed.second
+        val seasonNum: Any? = parsed.second ?: parseSeasonFromText(scanlatorVal) ?: defaultSeason
         val originalEpNum = safe({ episode_number }, -1f)
         val epNum = if (originalEpNum != -1f) {
             originalEpNum
@@ -174,7 +191,7 @@ object AniyomiSourceMethods {
             "url" to safe({ url }, ""),
             "date_upload" to safe({ date_upload }, 0L),
             "episode_number" to epNum,
-            "scanlator" to safe({ scanlator }, ""),
+            "scanlator" to scanlatorVal,
             "fillermark" to safe({ fillermark }, false),
             "summary" to safe({ summary }, ""),
             "preview_url" to safe({ preview_url }, "")
@@ -535,6 +552,74 @@ object AniyomiSourceMethods {
         }
     }
 
+    private suspend fun fetchSeasonListSafe(source: eu.kanade.tachiyomi.animesource.AnimeSource, anime: SAnime): List<SAnime> {
+        return try {
+            source.getSeasonList(anime)
+        } catch (e: Throwable) {
+            if (e is UnsupportedOperationException || e is IllegalStateException) {
+                try {
+                    source.getAnimeSeasonUpdate(anime, emptyList(), fetchDetails = false, fetchSeasons = true).seasons
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+            } else {
+                emptyList()
+            }
+        }
+    }
+
+    private suspend fun fetchEpisodeListSafe(source: eu.kanade.tachiyomi.animesource.AnimeSource, anime: SAnime): List<SEpisode> {
+        return try {
+            source.getEpisodeList(anime)
+        } catch (e: Throwable) {
+            if (e is UnsupportedOperationException || e is IllegalStateException) {
+                source.getAnimeEpisodeUpdate(anime, emptyList(), fetchDetails = false, fetchEpisodes = true).episodes
+            } else {
+                throw e
+            }
+        }
+    }
+
+    private suspend fun resolveEpisodesForSeason(
+        source: eu.kanade.tachiyomi.animesource.AnimeSource,
+        seasonAnime: SAnime,
+        depth: Int
+    ): List<SEpisode> {
+        if (depth >= 3) return emptyList()
+        val fetchType = safe({ seasonAnime.fetch_type }, eu.kanade.tachiyomi.animesource.model.FetchType.Episodes)
+        if (fetchType == eu.kanade.tachiyomi.animesource.model.FetchType.Seasons) {
+            val nested = fetchSeasonListSafe(source, seasonAnime)
+            if (nested.isNotEmpty()) {
+                return resolveEpisodesForSeason(source, nested.first(), depth + 1)
+            }
+        }
+        return try {
+            fetchEpisodeListSafe(source, seasonAnime)
+        } catch (_: Throwable) {
+            val nested = fetchSeasonListSafe(source, seasonAnime)
+            if (nested.isNotEmpty()) resolveEpisodesForSeason(source, nested.first(), depth + 1) else emptyList()
+        }
+    }
+
+    suspend fun fetchSeasonEpisodes(className: String, url: String, title: String, seasonNumber: String): String {
+        return try {
+            val source = DesktopExtensionLoader.loadedAnimeSources[className]
+                ?: return "[]"
+            val bUrl = (source as? AnimeHttpSource)?.baseUrl
+            val seasonAnime = SAnime.create().apply {
+                this.url = normalizeMediaUrl(url, bUrl)
+                this.title = title
+            }
+            val resolvedSeason = seasonNumber.takeIf { it.isNotBlank() }
+                ?: parseSeasonFromText(title)?.toString()
+            val eps = resolveEpisodesForSeason(source, seasonAnime, 0)
+            gson.toJson(eps.map { it.toDetailsMap(resolvedSeason) })
+        } catch (e: Exception) {
+            e.printStackTrace()
+            "[]"
+        }
+    }
+
     @JvmOverloads
     suspend fun fetchDetails(className: String, url: String, title: String, cover: String, isAnimeObj: Any?, rawMemo: String? = null): String {
         val anime = when (isAnimeObj) {
@@ -584,20 +669,37 @@ object AniyomiSourceMethods {
                         throw e
                     }
                 }
-                if (episodes == null) {
-                    episodes = try {
-                        source.getEpisodeList(animeObj)
-                    } catch (e: Throwable) {
-                        if (e is UnsupportedOperationException || e is IllegalStateException) {
-                            val update = source.getAnimeEpisodeUpdate(animeObj, emptyList(), fetchDetails = false, fetchEpisodes = true)
-                            update.episodes
-                        } else {
-                            throw e
-                        }
-                    }
-                }
                 map.putAll(details!!.toDetailsMap())
-                map["episodes"] = episodes.map { it.toDetailsMap() }
+                val fetchType = safe({ details.fetch_type }, eu.kanade.tachiyomi.animesource.model.FetchType.Episodes)
+                if (fetchType == eu.kanade.tachiyomi.animesource.model.FetchType.Seasons) {
+                    val rawSeasons = fetchSeasonListSafe(source, details)
+                    if (rawSeasons.isNotEmpty()) {
+                        map["seasons"] = rawSeasons.mapIndexed { index, seasonAnime ->
+                            mapOf(
+                                "season_number" to resolveSeasonNumber(seasonAnime, index),
+                                "title" to safe({ seasonAnime.title }, ""),
+                                "url" to normalizeMediaUrl(safe({ seasonAnime.url }, ""), bUrl),
+                                "cover" to safe({ seasonAnime.thumbnail_url }, "")?.takeIf { it.isNotBlank() }?.normalizeUrl(),
+                                "banner" to safe({ seasonAnime.background_url }, "")?.takeIf { it.isNotBlank() }?.normalizeUrl(),
+                                "fetch_type" to safe({ seasonAnime.fetch_type.name }, "Episodes")
+                            )
+                        }
+                        val firstSeason = rawSeasons.first()
+                        val firstSeasonNum = resolveSeasonNumber(firstSeason, 0)
+                        val firstEps = resolveEpisodesForSeason(source, firstSeason, 0)
+                        map["episodes"] = firstEps.map { it.toDetailsMap(firstSeasonNum) }
+                    } else {
+                        if (episodes == null) {
+                            episodes = fetchEpisodeListSafe(source, animeObj)
+                        }
+                        map["episodes"] = episodes.map { it.toDetailsMap() }
+                    }
+                } else {
+                    if (episodes == null) {
+                        episodes = fetchEpisodeListSafe(source, animeObj)
+                    }
+                    map["episodes"] = episodes.map { it.toDetailsMap() }
+                }
             } else {
                 val source = DesktopExtensionLoader.loadedMangaSources[className]
                     ?: run {

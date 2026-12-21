@@ -1,5 +1,6 @@
-import '../Models/DEpisode.dart';
-import '../Models/DMedia.dart';
+import '../Models/XEpisode.dart';
+import '../Models/XMedia.dart';
+import '../Models/XSeason.dart';
 import '../Models/Page.dart';
 import '../Models/Pages.dart';
 import '../Models/Source.dart';
@@ -19,15 +20,19 @@ abstract class SourceMethods {
   Future<Pages> search(String query, int page, List<dynamic> filters,
       {SourceParams? parameters});
 
-  Future<DMedia> getDetail(DMedia media, {SourceParams? parameters});
+  Future<XMedia> getDetail(XMedia media, {SourceParams? parameters});
 
-  Future<List<PageUrl>> getPageList(DEpisode episode,
+  Future<List<XEpisode>> getSeasonEpisodes(XSeason season,
+          {SourceParams? parameters}) async =>
+      const [];
+
+  Future<List<PageUrl>> getPageList(XEpisode episode,
       {SourceParams? parameters});
 
-  Future<List<Video>> getVideoList(DEpisode episode,
+  Future<List<Video>> getVideoList(XEpisode episode,
       {SourceParams? parameters});
 
-  Stream<Video>? getVideoListStream(DEpisode episode,
+  Stream<Video>? getVideoListStream(XEpisode episode,
           {SourceParams? parameters}) =>
       null;
 
@@ -44,5 +49,5 @@ abstract class SourceMethods {
 
   Future<bool> setPreference(SourcePreference pref, dynamic value);
 
-  Future<DMedia?> resolveUrl(String url) async => null;
+  Future<XMedia?> resolveUrl(String url) async => null;
 }

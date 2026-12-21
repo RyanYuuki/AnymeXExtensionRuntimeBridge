@@ -3,8 +3,8 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../../Extensions/SourceMethods.dart';
-import '../../Models/DEpisode.dart';
-import '../../Models/DMedia.dart';
+import '../../Models/XEpisode.dart';
+import '../../Models/XMedia.dart';
 import '../../Models/Page.dart';
 import '../../Models/Pages.dart';
 import '../../Models/Source.dart';
@@ -119,7 +119,7 @@ class LegadoSourceMethods extends SourceMethods {
       final bookListRule = rule['bookList']?.toString();
       final elements = LegadoRuleEngine.selectElements(doc, bookListRule);
 
-      final results = <DMedia>[];
+      final results = <XMedia>[];
       for (final el in elements) {
         final title = LegadoRuleEngine.extractString(el, rule['name']?.toString());
         String bookUrl = LegadoRuleEngine.extractString(el, rule['bookUrl']?.toString(), baseUrl: source.baseUrl ?? '');
@@ -128,7 +128,7 @@ class LegadoSourceMethods extends SourceMethods {
         final intro = LegadoRuleEngine.extractString(el, rule['intro']?.toString());
 
         if (title.isNotEmpty && bookUrl.isNotEmpty) {
-          results.add(DMedia(
+          results.add(XMedia(
             title: title,
             url: bookUrl,
             cover: cover.isNotEmpty ? cover : null,
@@ -207,7 +207,7 @@ class LegadoSourceMethods extends SourceMethods {
       final bookListRule = rule['bookList']?.toString();
       final elements = LegadoRuleEngine.selectElements(doc, bookListRule);
 
-      final results = <DMedia>[];
+      final results = <XMedia>[];
       for (final el in elements) {
         final title = LegadoRuleEngine.extractString(el, rule['name']?.toString());
         String bookUrl = LegadoRuleEngine.extractString(el, rule['bookUrl']?.toString(), baseUrl: source.baseUrl ?? '');
@@ -216,7 +216,7 @@ class LegadoSourceMethods extends SourceMethods {
         final intro = LegadoRuleEngine.extractString(el, rule['intro']?.toString());
 
         if (title.isNotEmpty && bookUrl.isNotEmpty) {
-          results.add(DMedia(
+          results.add(XMedia(
             title: title,
             url: bookUrl,
             cover: cover.isNotEmpty ? cover : null,
@@ -234,7 +234,7 @@ class LegadoSourceMethods extends SourceMethods {
   }
 
   @override
-  Future<DMedia> getDetail(DMedia media, {SourceParams? parameters}) async {
+  Future<XMedia> getDetail(XMedia media, {SourceParams? parameters}) async {
     try {
       final bookUrl = media.url;
       if (bookUrl == null || bookUrl.isEmpty) return media;
@@ -285,14 +285,14 @@ class LegadoSourceMethods extends SourceMethods {
       final ruleToc = source.ruleToc ?? {};
       final chapterElements = LegadoRuleEngine.selectElements(tocDoc, ruleToc['chapterList']?.toString());
 
-      final chapters = <DEpisode>[];
+      final chapters = <XEpisode>[];
       int epNum = 1;
       for (final el in chapterElements) {
         final chName = LegadoRuleEngine.extractString(el, ruleToc['chapterName']?.toString() ?? 'text');
         String chUrl = LegadoRuleEngine.extractString(el, ruleToc['chapterUrl']?.toString() ?? 'href', baseUrl: source.baseUrl ?? '');
 
         if (chUrl.isNotEmpty) {
-          chapters.add(DEpisode(
+          chapters.add(XEpisode(
             name: chName.isNotEmpty ? chName : 'Chapter $epNum',
             url: chUrl,
             episodeNumber: epNum.toString(),
@@ -301,7 +301,7 @@ class LegadoSourceMethods extends SourceMethods {
         }
       }
 
-      return DMedia(
+      return XMedia(
         title: title.isNotEmpty ? title : media.title,
         url: fullBookUrl,
         cover: cover.isNotEmpty ? cover : media.cover,
@@ -373,7 +373,7 @@ class LegadoSourceMethods extends SourceMethods {
   }
 
   @override
-  Future<List<PageUrl>> getPageList(DEpisode episode,
+  Future<List<PageUrl>> getPageList(XEpisode episode,
       {SourceParams? parameters}) async {
     if (episode.url != null && episode.url!.isNotEmpty) {
       return [PageUrl(episode.url!)];
@@ -382,7 +382,7 @@ class LegadoSourceMethods extends SourceMethods {
   }
 
   @override
-  Future<List<Video>> getVideoList(DEpisode episode,
+  Future<List<Video>> getVideoList(XEpisode episode,
       {SourceParams? parameters}) async => [];
 
   @override

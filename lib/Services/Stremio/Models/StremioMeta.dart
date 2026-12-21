@@ -1,5 +1,5 @@
-import '../../../Models/DEpisode.dart';
-import '../../../Models/DMedia.dart';
+import '../../../Models/XEpisode.dart';
+import '../../../Models/XMedia.dart';
 import 'StremioStream.dart';
 
 class StremioMetaPreview {
@@ -52,8 +52,8 @@ class StremioMetaPreview {
     );
   }
 
-  DMedia toDMedia() {
-    return DMedia(
+  XMedia toXMedia() {
+    return XMedia(
       title: name,
       url: id,
       cover: poster ?? banner ?? '',
@@ -184,16 +184,16 @@ class StremioMetaDetail extends StremioMetaPreview {
   }
 
   @override
-  DMedia toDMedia() {
-    final episodeList = <DEpisode>[];
+  XMedia toXMedia() {
+    final episodeList = <XEpisode>[];
 
     if (videos.isNotEmpty) {
       for (final v in videos) {
-        episodeList.add(v.toDEpisode());
+        episodeList.add(v.toXEpisode());
       }
     } else {
       episodeList.add(
-        DEpisode(
+        XEpisode(
           url: id,
           name: name,
           episodeNumber: '1',
@@ -204,7 +204,7 @@ class StremioMetaDetail extends StremioMetaPreview {
       );
     }
 
-    return DMedia(
+    return XMedia(
       title: name,
       url: id,
       cover: poster ?? background ?? banner ?? '',
@@ -260,11 +260,11 @@ class StremioMetaVideo {
     );
   }
 
-  DEpisode toDEpisode() {
+  XEpisode toXEpisode() {
     final epNumStr = episode != null ? episode.toString() : '1';
     final seasonStr = season != null ? season.toString() : '1';
 
-    return DEpisode(
+    return XEpisode(
       url: id,
       name: title,
       episodeNumber: epNumStr,

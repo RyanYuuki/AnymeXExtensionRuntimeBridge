@@ -29,7 +29,7 @@ class TsundokuSourceMethods extends SourceMethods {
   }
 
   @override
-  Future<DMedia> getDetail(DMedia media, {SourceParams? parameters}) async {
+  Future<XMedia> getDetail(XMedia media, {SourceParams? parameters}) async {
     final result = await platform.invokeMethod('getDetail', {
       'sourceId': source.id,
       'media': {
@@ -45,7 +45,7 @@ class TsundokuSourceMethods extends SourceMethods {
     });
 
     return await compute(
-      DMedia.fromJson,
+      XMedia.fromJson,
       Map<String, dynamic>.from(result as Map),
     );
   }
@@ -114,7 +114,7 @@ class TsundokuSourceMethods extends SourceMethods {
   }
 
   @override
-  Future<List<PageUrl>> getPageList(DEpisode episode,
+  Future<List<PageUrl>> getPageList(XEpisode episode,
       {SourceParams? parameters}) async {
     final result = await platform.invokeMethod('getPageList', {
       'sourceId': source.id,
@@ -136,7 +136,7 @@ class TsundokuSourceMethods extends SourceMethods {
   }
 
   @override
-  Future<List<Video>> getVideoList(DEpisode episode,
+  Future<List<Video>> getVideoList(XEpisode episode,
       {SourceParams? parameters}) async {
     return [];
   }
@@ -145,7 +145,7 @@ class TsundokuSourceMethods extends SourceMethods {
   Future<String?> getNovelContent(String chapterTitle, String chapterId,
       {SourceParams? parameters}) async {
     final episode =
-        DEpisode(name: chapterTitle, url: chapterId, episodeNumber: '0');
+        XEpisode(name: chapterTitle, url: chapterId, episodeNumber: '0');
     final pages = await getPageList(episode, parameters: parameters);
     if (pages.isEmpty) {
       final text = await platform.invokeMethod('getNovelPageText', {

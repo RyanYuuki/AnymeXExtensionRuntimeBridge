@@ -12,7 +12,7 @@ class KotatsuSourceMethods extends SourceMethods {
   static const platform = MethodChannel('kotatsuExtensionBridge');
 
   @override
-  Future<DMedia> getDetail(DMedia media, {SourceParams? parameters}) async {
+  Future<XMedia> getDetail(XMedia media, {SourceParams? parameters}) async {
     final result = await platform.invokeMethod('getDetail', {
       'sourceId': source.id,
       'url': media.url,
@@ -21,7 +21,7 @@ class KotatsuSourceMethods extends SourceMethods {
     });
 
     final dMedia = await compute(
-      DMedia.fromJson,
+      XMedia.fromJson,
       Map<String, dynamic>.from(result as Map),
     );
 
@@ -59,13 +59,13 @@ class KotatsuSourceMethods extends SourceMethods {
   }
 
   @override
-  Future<List<Video>> getVideoList(DEpisode episode,
+  Future<List<Video>> getVideoList(XEpisode episode,
       {SourceParams? parameters}) async {
     return const [];
   }
 
   @override
-  Future<List<PageUrl>> getPageList(DEpisode episode,
+  Future<List<PageUrl>> getPageList(XEpisode episode,
       {SourceParams? parameters}) async {
     final result = await platform.invokeMethod('getPageList', {
       'sourceId': source.id,

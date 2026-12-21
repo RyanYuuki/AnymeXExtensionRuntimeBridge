@@ -5,8 +5,8 @@ import 'package:flutter_qjs/flutter_qjs.dart';
 import '../../ExtensionBridge.dart';
 import '../../Extensions/SourceMethods.dart';
 import '../../Logger.dart';
-import '../../Models/DEpisode.dart';
-import '../../Models/DMedia.dart';
+import '../../Models/XEpisode.dart';
+import '../../Models/XMedia.dart';
 import '../../Models/Page.dart';
 import '../../Models/Pages.dart';
 import '../../Models/Source.dart';
@@ -160,7 +160,7 @@ const extension = exports.default || exports;
     return jsonDecode(promised.stringResult);
   }
 
-  List<DMedia> _toMediaList(dynamic raw) {
+  List<XMedia> _toMediaList(dynamic raw) {
     if (raw is! List) return const [];
     return raw
         .whereType<Map>()
@@ -174,7 +174,7 @@ const extension = exports.default || exports;
               cover = '$base/$path';
             }
           }
-          return DMedia(title: n.name, url: n.path, cover: cover);
+          return XMedia(title: n.name, url: n.path, cover: cover);
         })
         .toList();
   }
@@ -207,7 +207,7 @@ const extension = exports.default || exports;
   }
 
   @override
-  Future<DMedia> getDetail(DMedia media, {SourceParams? parameters}) async {
+  Future<XMedia> getDetail(XMedia media, {SourceParams? parameters}) async {
     final novelRaw = await _callAsync('parseNovel(${jsonEncode(media.url)})');
     final novel = SourceNovel.fromJson(
       Map<String, dynamic>.from(novelRaw is Map ? novelRaw : {}),
@@ -229,10 +229,10 @@ const extension = exports.default || exports;
       } catch (_) {}
     }
 
-    final episodes = <DEpisode>[];
+    final episodes = <XEpisode>[];
     for (final c in chapters) {
       episodes.add(
-        DEpisode(
+        XEpisode(
           name: c.name,
           url: c.path,
           episodeNumber: c.chapterNumber?.toString() ?? '',
@@ -250,7 +250,7 @@ const extension = exports.default || exports;
       }
     }
 
-    return DMedia(
+    return XMedia(
       title: novel.name.isNotEmpty ? novel.name : media.title,
       url: novel.path.isNotEmpty ? novel.path : media.url,
       cover: cover,
@@ -294,12 +294,12 @@ const extension = exports.default || exports;
   }
 
   @override
-  Future<List<PageUrl>> getPageList(DEpisode episode,
+  Future<List<PageUrl>> getPageList(XEpisode episode,
       {SourceParams? parameters}) async =>
       const [];
 
   @override
-  Future<List<Video>> getVideoList(DEpisode episode,
+  Future<List<Video>> getVideoList(XEpisode episode,
       {SourceParams? parameters}) async =>
       const [];
 

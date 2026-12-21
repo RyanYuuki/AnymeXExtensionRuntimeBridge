@@ -7,8 +7,8 @@ import '../../Engines/TorrentEngine/TorrServerAddon.dart';
 import '../../Engines/TorrentEngine/TorrServerController.dart';
 import '../../Extensions/SourceMethods.dart';
 import '../../Logger.dart';
-import '../../Models/DEpisode.dart';
-import '../../Models/DMedia.dart';
+import '../../Models/XEpisode.dart';
+import '../../Models/XMedia.dart';
 import '../../Models/Page.dart';
 import '../../Models/Pages.dart';
 import '../../Models/Source.dart';
@@ -82,7 +82,7 @@ class NuvioPluginSourceMethods extends SourceMethods {
         final title = m['name']?.toString() ?? 'Unknown';
         final poster = m['poster']?.toString();
         final overview = m['description']?.toString();
-        return DMedia(
+        return XMedia(
           title: title,
           url: 'cinemeta:$mType:$id',
           cover: poster,
@@ -120,7 +120,7 @@ class NuvioPluginSourceMethods extends SourceMethods {
         final title = m['name']?.toString() ?? 'Unknown';
         final poster = m['poster']?.toString();
         final overview = m['description']?.toString();
-        return DMedia(
+        return XMedia(
           title: title,
           url: 'cinemeta:$mType:$id',
           cover: poster,
@@ -168,7 +168,7 @@ class NuvioPluginSourceMethods extends SourceMethods {
 
       final responses = await Future.wait(queries);
       final seenIds = <String>{};
-      final list = <DMedia>[];
+      final list = <XMedia>[];
 
       for (var i = 0; i < responses.length; i++) {
         final res = responses[i];
@@ -186,7 +186,7 @@ class NuvioPluginSourceMethods extends SourceMethods {
             final poster = m['poster']?.toString();
             final overview = m['description']?.toString();
 
-            list.add(DMedia(
+            list.add(XMedia(
               title: title,
               url: 'cinemeta:$mType:$id',
               cover: poster,
@@ -204,7 +204,7 @@ class NuvioPluginSourceMethods extends SourceMethods {
   }
 
   @override
-  Future<DMedia> getDetail(DMedia media, {SourceParams? parameters}) async {
+  Future<XMedia> getDetail(XMedia media, {SourceParams? parameters}) async {
     final rawUrl = media.url ?? '';
     if (rawUrl.isEmpty) return media;
 
@@ -301,7 +301,7 @@ class NuvioPluginSourceMethods extends SourceMethods {
 
       final tmdbId = meta['moviedb_id']?.toString() ?? meta['id']?.toString() ?? id;
       final imdbId = meta['imdb_id']?.toString() ?? (id.startsWith('tt') ? id : '');
-      final episodes = <DEpisode>[];
+      final episodes = <XEpisode>[];
 
       if (cinemetaType == 'series') {
         final rawVideos = meta['videos'] as List? ?? [];
@@ -327,7 +327,7 @@ class NuvioPluginSourceMethods extends SourceMethods {
           final epThumb = v['thumbnail']?.toString();
           final epOverview = v['overview']?.toString() ?? v['description']?.toString();
 
-          episodes.add(DEpisode(
+          episodes.add(XEpisode(
             episodeNumber: epNum.toString(),
             name: seasonNum > 0 ? 'S$seasonNum E$epNum: $epName' : 'S0 E$epNum: $epName',
             url: 'nuvio:$tmdbId:$imdbId:tv:$seasonNum:$epNum',
@@ -343,7 +343,7 @@ class NuvioPluginSourceMethods extends SourceMethods {
           ));
         }
       } else {
-        episodes.add(DEpisode(
+        episodes.add(XEpisode(
           episodeNumber: '1',
           name: title,
           url: 'nuvio:$tmdbId:$imdbId:movie',
@@ -359,7 +359,7 @@ class NuvioPluginSourceMethods extends SourceMethods {
         ));
       }
 
-      return DMedia(
+      return XMedia(
         title: title,
         url: rawUrl,
         cover: poster,
@@ -374,12 +374,12 @@ class NuvioPluginSourceMethods extends SourceMethods {
   }
 
   @override
-  Future<List<PageUrl>> getPageList(DEpisode episode, {SourceParams? parameters}) async {
+  Future<List<PageUrl>> getPageList(XEpisode episode, {SourceParams? parameters}) async {
     return [];
   }
 
   @override
-  Future<List<Video>> getVideoList(DEpisode episode, {SourceParams? parameters}) async {
+  Future<List<Video>> getVideoList(XEpisode episode, {SourceParams? parameters}) async {
     final epUrl = episode.url ?? '';
     final parts = epUrl.split(':');
     String tmdbId = epUrl;
@@ -660,7 +660,7 @@ class NuvioPluginSourceMethods extends SourceMethods {
   }
 
   @override
-  Stream<Video>? getVideoListStream(DEpisode episode, {SourceParams? parameters}) async* {
+  Stream<Video>? getVideoListStream(XEpisode episode, {SourceParams? parameters}) async* {
     final videos = await getVideoList(episode, parameters: parameters);
     for (final v in videos) {
       yield v;

@@ -83,7 +83,7 @@ class SeanimeSourceMethods extends SourceMethods {
 
     final list = res.whereType<Map>().map((item) {
       final m = Map<String, dynamic>.from(item);
-      return DMedia(
+      return XMedia(
         title: m['title']?.toString() ?? '',
         url: m['id']?.toString() ?? m['url']?.toString() ?? '',
         cover: m['image']?.toString() ??
@@ -97,12 +97,12 @@ class SeanimeSourceMethods extends SourceMethods {
   }
 
   @override
-  Future<DMedia> getDetail(DMedia media, {SourceParams? parameters}) async {
+  Future<XMedia> getDetail(XMedia media, {SourceParams? parameters}) async {
     final targetId = media.url ?? media.title ?? '';
     final method = _isManga ? 'findChapters' : 'findEpisodes';
     final res = await _call(method, [targetId]);
 
-    final episodes = <DEpisode>[];
+    final episodes = <XEpisode>[];
     if (res is List) {
       for (final item in res) {
         if (item is! Map) continue;
@@ -111,7 +111,7 @@ class SeanimeSourceMethods extends SourceMethods {
           final chNum = m['chapter']?.toString() ?? '';
           final title = m['title']?.toString();
           episodes.add(
-            DEpisode(
+            XEpisode(
               name: (title != null && title.isNotEmpty)
                   ? title
                   : (chNum.isNotEmpty ? 'Chapter $chNum' : 'Chapter'),
@@ -125,7 +125,7 @@ class SeanimeSourceMethods extends SourceMethods {
           final epNum = m['number']?.toString() ?? '';
           final title = m['title']?.toString();
           episodes.add(
-            DEpisode(
+            XEpisode(
               name: (title != null && title.isNotEmpty)
                   ? title
                   : (epNum.isNotEmpty ? 'Episode $epNum' : 'Episode'),
@@ -138,7 +138,7 @@ class SeanimeSourceMethods extends SourceMethods {
       }
     }
 
-    return DMedia(
+    return XMedia(
       title: media.title,
       url: media.url,
       cover: media.cover,
@@ -151,7 +151,7 @@ class SeanimeSourceMethods extends SourceMethods {
   }
 
   @override
-  Future<List<PageUrl>> getPageList(DEpisode episode,
+  Future<List<PageUrl>> getPageList(XEpisode episode,
       {SourceParams? parameters}) async {
     if (!_isManga) return [];
     final res = await _call('findChapterPages', [episode.url ?? '']);
@@ -174,7 +174,7 @@ class SeanimeSourceMethods extends SourceMethods {
   }
 
   @override
-  Future<List<Video>> getVideoList(DEpisode episode,
+  Future<List<Video>> getVideoList(XEpisode episode,
       {SourceParams? parameters}) async {
     if (_isManga) return [];
     List<String> serverNames = ['default'];

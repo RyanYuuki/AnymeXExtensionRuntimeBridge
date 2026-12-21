@@ -63,25 +63,25 @@ class ShosetsuSourceMethods extends SourceMethods {
   }
 
   @override
-  Future<DMedia> getDetail(DMedia media, {SourceParams? parameters}) async {
+  Future<XMedia> getDetail(XMedia media, {SourceParams? parameters}) async {
     final result = await _invoke('getDetail', 'shosetsuGetDetail', {
       'id': source.id ?? '',
       'url': media.url ?? '',
     });
     return await compute(
-      DMedia.fromJson,
+      XMedia.fromJson,
       Map<String, dynamic>.from(result as Map),
     );
   }
 
   @override
-  Future<List<PageUrl>> getPageList(DEpisode episode,
+  Future<List<PageUrl>> getPageList(XEpisode episode,
       {SourceParams? parameters}) async {
     return [];
   }
 
   @override
-  Future<List<Video>> getVideoList(DEpisode episode,
+  Future<List<Video>> getVideoList(XEpisode episode,
       {SourceParams? parameters}) async {
     return [];
   }

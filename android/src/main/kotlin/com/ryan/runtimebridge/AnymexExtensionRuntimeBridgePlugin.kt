@@ -444,6 +444,13 @@ class AnymexExtensionRuntimeBridgePlugin : FlutterPlugin, ActivityAware {
                             args["media"] as Map<String, Any?>,
                             args["parameters"] as? Map<String, Any?>)
                     }
+                    "getSeasonEpisodes" -> {
+                        val args = call.arguments as Map<*, *>
+                        call("getSeasonEpisodes", ctx,
+                            args["sourceId"] as String,
+                            args["season"] as Map<String, Any?>,
+                            args["parameters"] as? Map<String, Any?>)
+                    }
                     "getVideoList" -> {
                         val args = call.arguments as Map<*, *>
                         call("aniyomiGetVideoList", ctx,

@@ -39,7 +39,8 @@ class KvStore {
 
         isar.kvEntrys.putSync(entry);
       });
-    } catch (_) {
+    } catch (e) {
+      Logger.log('KvStore.setSync failed for "$key": $e');
       isar.writeTxn(() async {
         final existing =
             await isar.kvEntrys.filter().keyEqualTo(key).findFirst();
@@ -49,6 +50,8 @@ class KvStore {
         entry.value = _encode(value);
 
         await isar.kvEntrys.put(entry);
+      }).catchError((asyncErr) {
+        Logger.log('KvStore async fallback failed for "$key": $asyncErr');
       });
     }
   }

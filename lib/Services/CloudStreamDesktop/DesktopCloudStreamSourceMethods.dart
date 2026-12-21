@@ -1,8 +1,8 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import '../../Logger.dart';
-import '../../Models/DEpisode.dart';
-import '../../Models/DMedia.dart';
+import '../../Models/XEpisode.dart';
+import '../../Models/XMedia.dart';
 import '../../Models/Page.dart';
 import '../../Models/Pages.dart';
 import '../../Models/SourceParams.dart';
@@ -52,7 +52,7 @@ class DesktopCloudStreamSourceMethods extends SourceMethods {
   }
 
   @override
-  Future<DMedia> getDetail(DMedia media, {SourceParams? parameters}) async {
+  Future<XMedia> getDetail(XMedia media, {SourceParams? parameters}) async {
     try {
       final res = await BridgeDispatcher().invokeMethod('csGetDetail', {
         'sourceId': source.id,
@@ -60,17 +60,17 @@ class DesktopCloudStreamSourceMethods extends SourceMethods {
       });
       print("Detail response: $res");
       return await compute(
-        DMedia.fromCs,
+        XMedia.fromCs,
         Map<String, dynamic>.from(res as Map),
       );
     } catch (e) {
       Logger.log('DesktopCloudStreamSourceMethods fetchDetails error: $e');
-      return DMedia(url: media.url, title: media.title);
+      return XMedia(url: media.url, title: media.title);
     }
   }
 
   @override
-  Future<List<Video>> getVideoList(DEpisode episode,
+  Future<List<Video>> getVideoList(XEpisode episode,
       {SourceParams? parameters}) async {
     try {
       final res = await BridgeDispatcher().invokeMethod('csGetVideoList', {
@@ -87,7 +87,7 @@ class DesktopCloudStreamSourceMethods extends SourceMethods {
   }
 
   @override
-  Stream<Video> getVideoListStream(DEpisode episode,
+  Stream<Video> getVideoListStream(XEpisode episode,
       {SourceParams? parameters}) async* {
     if (Platform.isIOS) {
       final videos = await getVideoList(episode, parameters: parameters);
@@ -114,7 +114,7 @@ class DesktopCloudStreamSourceMethods extends SourceMethods {
   }
 
   @override
-  Future<List<PageUrl>> getPageList(DEpisode episode,
+  Future<List<PageUrl>> getPageList(XEpisode episode,
       {SourceParams? parameters}) async {
     return [];
   }

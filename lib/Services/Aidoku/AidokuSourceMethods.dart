@@ -18,12 +18,12 @@ class AidokuSourceMethods extends SourceMethods {
 
   Pages _mapMangaResult(Map<String, dynamic> res) {
     final rawList = res['manga'];
-    final list = <DMedia>[];
+    final list = <XMedia>[];
     if (rawList is List) {
       for (final item in rawList) {
         if (item is! Map) continue;
         final m = Map<String, dynamic>.from(item);
-        list.add(DMedia(
+        list.add(XMedia(
           title: m['title']?.toString() ?? '',
           url: m['id']?.toString() ?? m['url']?.toString() ?? '',
           cover: m['cover']?.toString() ?? '',
@@ -66,13 +66,13 @@ class AidokuSourceMethods extends SourceMethods {
   }
 
   @override
-  Future<DMedia> getDetail(DMedia media, {SourceParams? parameters}) async {
+  Future<XMedia> getDetail(XMedia media, {SourceParams? parameters}) async {
     final mangaId = media.url ?? '';
     final details = await _rt.getMangaDetails(mangaId);
     final chaptersRaw = await _rt.getChapterList(mangaId);
 
     final episodes = chaptersRaw.map((c) {
-      return DEpisode(
+      return XEpisode(
         name: c['name']?.toString() ?? 'Chapter',
         url: c['id']?.toString() ?? c['url']?.toString() ?? '',
         episodeNumber: c['episode_number']?.toString() ?? '0',
@@ -86,7 +86,7 @@ class AidokuSourceMethods extends SourceMethods {
         ? (details['genre'] as List).map((e) => e.toString()).toList()
         : media.genre;
 
-    return DMedia(
+    return XMedia(
       title: details['title']?.toString().isNotEmpty == true
           ? details['title'].toString()
           : media.title,
@@ -103,7 +103,7 @@ class AidokuSourceMethods extends SourceMethods {
   }
 
   @override
-  Future<List<PageUrl>> getPageList(DEpisode episode,
+  Future<List<PageUrl>> getPageList(XEpisode episode,
       {SourceParams? parameters}) async {
     final mangaId = episode.description ?? '';
     final chapterId = episode.url ?? '';
@@ -115,7 +115,7 @@ class AidokuSourceMethods extends SourceMethods {
   }
 
   @override
-  Future<List<Video>> getVideoList(DEpisode episode,
+  Future<List<Video>> getVideoList(XEpisode episode,
       {SourceParams? parameters}) async {
     return [];
   }

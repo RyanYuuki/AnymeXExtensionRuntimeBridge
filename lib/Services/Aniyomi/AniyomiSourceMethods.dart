@@ -35,7 +35,7 @@ class AniyomiSourceMethods extends SourceMethods {
   }
 
   @override
-  Future<DMedia> getDetail(DMedia media, {SourceParams? parameters}) async {
+  Future<XMedia> getDetail(XMedia media, {SourceParams? parameters}) async {
     final result = await platform.invokeMethod('getDetail', {
       'sourceId': source.id,
       'isAnime': isAnime,
@@ -52,9 +52,24 @@ class AniyomiSourceMethods extends SourceMethods {
     });
 
     return await compute(
-      DMedia.fromJson,
+      XMedia.fromJson,
       Map<String, dynamic>.from(result as Map),
     );
+  }
+
+  @override
+  Future<List<XEpisode>> getSeasonEpisodes(XSeason season,
+      {SourceParams? parameters}) async {
+    final result = await platform.invokeMethod('getSeasonEpisodes', {
+      'sourceId': source.id,
+      'season': season.toJson(),
+      if (parameters != null) 'parameters': parameters.toJson(),
+    });
+    if (result is! List) return const [];
+    return result
+        .whereType<Map>()
+        .map((e) => XEpisode.fromJson(Map<String, dynamic>.from(e)))
+        .toList();
   }
 
   @override
@@ -88,7 +103,7 @@ class AniyomiSourceMethods extends SourceMethods {
   }
 
   @override
-  Future<List<Video>> getVideoList(DEpisode episode,
+  Future<List<Video>> getVideoList(XEpisode episode,
       {SourceParams? parameters}) async {
     final result = await platform.invokeMethod('getVideoList', {
       'sourceId': source.id,
@@ -112,7 +127,7 @@ class AniyomiSourceMethods extends SourceMethods {
   }
 
   @override
-  Stream<Video>? getVideoListStream(DEpisode episode,
+  Stream<Video>? getVideoListStream(XEpisode episode,
       {SourceParams? parameters}) {
     if (!isAnime) return null;
 
@@ -177,7 +192,7 @@ class AniyomiSourceMethods extends SourceMethods {
   }
 
   @override
-  Future<List<PageUrl>> getPageList(DEpisode episode,
+  Future<List<PageUrl>> getPageList(XEpisode episode,
       {SourceParams? parameters}) async {
     final result = await platform.invokeMethod('getPageList', {
       'sourceId': source.id,
@@ -409,7 +424,7 @@ class AniyomiSourceMethods extends SourceMethods {
   }
 
   @override
-  Future<DMedia?> resolveUrl(String url) async {
+  Future<XMedia?> resolveUrl(String url) async {
     final result = await platform.invokeMethod('resolveUrl', {
       'sourceId': source.id,
       'isAnime': isAnime,
@@ -417,7 +432,7 @@ class AniyomiSourceMethods extends SourceMethods {
     });
     if (result is! Map) return null;
     return await compute(
-      DMedia.fromJson,
+      XMedia.fromJson,
       Map<String, dynamic>.from(result),
     );
   }

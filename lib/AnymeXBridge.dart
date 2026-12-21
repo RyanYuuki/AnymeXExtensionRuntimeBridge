@@ -218,13 +218,10 @@ class AnymeXRuntimeBridge {
     if (exists) {
       if (Platform.isAndroid) {
         final isLoaded = await loadAnymeXRuntimeHost(bridgePath);
-        if (!isLoaded && bridgePath.endsWith('anymex_runtime_host.apk')) {
-          try {
-            if (await bridgeFile.exists()) await bridgeFile.delete();
-          } catch (_) {}
-          try {
-            setVal('runtime_host_path', '');
-          } catch (_) {}
+        if (!isLoaded) {
+          Logger.log(
+            'Runtime host APK failed to load from $bridgePath; keeping file for retry.',
+          );
         }
       } else {
         controller.setReady(true);
@@ -267,24 +264,13 @@ class AnymeXRuntimeBridge {
         }
         controller.setReady(true);
       } else {
-        if (apkPath.endsWith('anymex_runtime_host.apk')) {
-          try {
-            final f = File(apkPath);
-            if (await f.exists()) await f.delete();
-          } catch (_) {}
-        }
+        Logger.log('loadAnymeXRuntimeHost returned false for $apkPath');
       }
 
       _loadCompleter!.complete(isLoaded);
       return isLoaded;
     } catch (e) {
-      print('Failed to load Runtime Host APK from $apkPath: $e');
-      if (apkPath.endsWith('anymex_runtime_host.apk')) {
-        try {
-          final f = File(apkPath);
-          if (await f.exists()) await f.delete();
-        } catch (_) {}
-      }
+      Logger.log('Failed to load Runtime Host APK from $apkPath: $e');
       _loadCompleter?.complete(false);
       return false;
     } finally {

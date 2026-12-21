@@ -6,8 +6,8 @@ import '../../Engines/TorrentEngine/TorrServerAddon.dart';
 import '../../Engines/TorrentEngine/TorrServerController.dart';
 import '../../Extensions/SourceMethods.dart';
 import '../../Logger.dart';
-import '../../Models/DEpisode.dart';
-import '../../Models/DMedia.dart';
+import '../../Models/XEpisode.dart';
+import '../../Models/XMedia.dart';
 import '../../Models/Page.dart';
 import '../../Models/Pages.dart';
 import '../../Models/Source.dart';
@@ -107,7 +107,7 @@ class StremioSourceMethods extends SourceMethods {
 
       final list = rawMetas
           .whereType<Map>()
-          .map((m) => StremioMetaPreview.fromJson(Map<String, dynamic>.from(m)).toDMedia())
+          .map((m) => StremioMetaPreview.fromJson(Map<String, dynamic>.from(m)).toXMedia())
           .toList();
 
       final hasNextPage = list.length >= 100;
@@ -145,7 +145,7 @@ class StremioSourceMethods extends SourceMethods {
 
       final list = rawMetas
           .whereType<Map>()
-          .map((m) => StremioMetaPreview.fromJson(Map<String, dynamic>.from(m)).toDMedia())
+          .map((m) => StremioMetaPreview.fromJson(Map<String, dynamic>.from(m)).toXMedia())
           .toList();
 
       final hasNextPage = list.length >= 100;
@@ -196,7 +196,7 @@ class StremioSourceMethods extends SourceMethods {
 
       final list = rawMetas
           .whereType<Map>()
-          .map((m) => StremioMetaPreview.fromJson(Map<String, dynamic>.from(m)).toDMedia())
+          .map((m) => StremioMetaPreview.fromJson(Map<String, dynamic>.from(m)).toXMedia())
           .toList();
 
       final hasNextPage = list.length >= 100;
@@ -208,7 +208,7 @@ class StremioSourceMethods extends SourceMethods {
   }
 
   @override
-  Future<DMedia> getDetail(DMedia media, {SourceParams? parameters}) async {
+  Future<XMedia> getDetail(XMedia media, {SourceParams? parameters}) async {
     final mediaId = media.url ?? '';
     if (mediaId.isEmpty) return media;
 
@@ -231,7 +231,7 @@ class StremioSourceMethods extends SourceMethods {
       final decoded = jsonDecode(response);
       if (decoded is Map<String, dynamic>) {
         final detail = StremioMetaDetail.fromJson(decoded);
-        return detail.toDMedia();
+        return detail.toXMedia();
       }
     } catch (e) {
       Logger.log('getDetail failed for ${manifest.name} ($mediaId): $e');
@@ -240,12 +240,12 @@ class StremioSourceMethods extends SourceMethods {
   }
 
   @override
-  Future<List<PageUrl>> getPageList(DEpisode episode, {SourceParams? parameters}) async {
+  Future<List<PageUrl>> getPageList(XEpisode episode, {SourceParams? parameters}) async {
     return [];
   }
 
   @override
-  Future<List<Video>> getVideoList(DEpisode episode, {SourceParams? parameters}) async {
+  Future<List<Video>> getVideoList(XEpisode episode, {SourceParams? parameters}) async {
     final videoId = episode.url ?? '';
     if (videoId.isEmpty) return [];
 
@@ -292,7 +292,7 @@ class StremioSourceMethods extends SourceMethods {
   }
 
   @override
-  Stream<Video>? getVideoListStream(DEpisode episode, {SourceParams? parameters}) async* {
+  Stream<Video>? getVideoListStream(XEpisode episode, {SourceParams? parameters}) async* {
     final videos = await getVideoList(episode, parameters: parameters);
     for (final v in videos) {
       yield v;

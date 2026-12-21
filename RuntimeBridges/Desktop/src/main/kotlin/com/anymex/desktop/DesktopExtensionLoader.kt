@@ -176,6 +176,15 @@ object DesktopExtensionLoader {
                 val isAnime = getSafeBoolean("isAnime", true)
                 AniyomiSourceMethods.fetchDetails(sourceId, url, title, cover, isAnime, memo)
             }
+            "getSeasonEpisodes" -> {
+                val sourceId = getSafeString("sourceId")
+                val season = methodArgs.getAsJsonObject("season") ?: JsonObject()
+                val url = season.get("url")?.let { if (it.isJsonPrimitive) it.asString else "" } ?: ""
+                val title = season.get("title")?.let { if (it.isJsonPrimitive) it.asString else "" } ?: ""
+                val seasonNum = (season.get("seasonNumber") ?: season.get("season_number") ?: season.get("season"))
+                    ?.let { if (it.isJsonPrimitive) it.asString else "" } ?: ""
+                AniyomiSourceMethods.fetchSeasonEpisodes(sourceId, url, title, seasonNum)
+            }
             "getVideoList" -> {
                 val sourceId = getSafeString("sourceId")
                 val episode = methodArgs.getAsJsonObject("episode") ?: JsonObject()

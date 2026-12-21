@@ -1,7 +1,8 @@
 import 'dart:convert';
-import 'DEpisode.dart';
+import 'XEpisode.dart';
+import 'XSeason.dart';
 
-class DMedia {
+class XMedia {
   String? title;
   String? url;
   String? cover;
@@ -21,10 +22,11 @@ class DMedia {
   Map<String, String>? trackers;
   Map<String, int?>? stats;
   String? readingMode;
-  List<DMedia>? related;
-  List<DEpisode>? episodes;
+  List<XMedia>? related;
+  List<XSeason>? seasons;
+  List<XEpisode>? episodes;
 
-  DMedia({
+  XMedia({
     this.title,
     this.url,
     this.cover,
@@ -45,24 +47,31 @@ class DMedia {
     this.stats,
     this.readingMode,
     this.related,
+    this.seasons,
     this.episodes,
   });
 
-  factory DMedia.fromJson(Map<String, dynamic> json) {
+  factory XMedia.fromJson(Map<String, dynamic> json) {
     final parsedEpisodes = json['episodes'] != null
         ? (json['episodes'] as List)
-            .map((e) => DEpisode.fromJson(Map<String, dynamic>.from(e)))
+            .map((e) => XEpisode.fromJson(Map<String, dynamic>.from(e)))
             .toList()
-        : <DEpisode>[];
+        : <XEpisode>[];
     final parsedRelated = json['related'] is List
         ? (json['related'] as List)
             .whereType<Map>()
-            .map((e) => DMedia.fromJson(Map<String, dynamic>.from(e)))
+            .map((e) => XMedia.fromJson(Map<String, dynamic>.from(e)))
+            .toList()
+        : null;
+    final parsedSeasons = json['seasons'] is List
+        ? (json['seasons'] as List)
+            .whereType<Map>()
+            .map((e) => XSeason.fromJson(Map<String, dynamic>.from(e)))
             .toList()
         : null;
     final poster = json['cover'] ?? json['posterUrl'] ?? json['thumbnail_url'];
 
-    return DMedia(
+    return XMedia(
       title: json['title'] ?? json['name'],
       url: json['url'],
       cover: json['thumbnail_url'] ?? poster,
@@ -103,11 +112,12 @@ class DMedia {
           : null,
       readingMode: json['readingMode']?.toString(),
       related: parsedRelated,
+      seasons: parsedSeasons,
       episodes: parsedEpisodes,
     );
   }
 
-  factory DMedia.fromCs(Map<String, dynamic> json) {
+  factory XMedia.fromCs(Map<String, dynamic> json) {
     final String? mediaTitle = json['title'] ?? json['name'];
 
     final parsedEpisodes = json['episodes'] != null
@@ -131,11 +141,11 @@ class DMedia {
                 } catch (_) {}
               }
             }
-            return DEpisode.fromCs(epJson);
+            return XEpisode.fromCs(epJson);
           }).toList()
-        : <DEpisode>[];
+        : <XEpisode>[];
 
-    return DMedia(
+    return XMedia(
       title: json['title'],
       url: json['url'],
       cover: json['cover'] ?? json['thumbnail_url'],
@@ -152,8 +162,8 @@ class DMedia {
     );
   }
 
-  factory DMedia.withUrl(String url) {
-    return DMedia(
+  factory XMedia.withUrl(String url) {
+    return XMedia(
       title: '',
       url: url,
       cover: '',
@@ -187,6 +197,8 @@ class DMedia {
         if (readingMode != null) 'readingMode': readingMode,
         if (related != null)
           'related': related!.map((e) => e.toJson()).toList(),
+        if (seasons != null)
+          'seasons': seasons!.map((e) => e.toJson()).toList(),
         'episodes': episodes?.map((e) => e.toJson()).toList(),
       };
 }

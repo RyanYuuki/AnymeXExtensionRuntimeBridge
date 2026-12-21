@@ -17,7 +17,7 @@ class DesktopKotatsuSourceMethods extends SourceMethods {
   }
 
   @override
-  Future<DMedia> getDetail(DMedia media, {SourceParams? parameters}) async {
+  Future<XMedia> getDetail(XMedia media, {SourceParams? parameters}) async {
     final result = await BridgeDispatcher().invokeMethod('kotatsuGetDetail', {
       'sourceId': source.id,
       'media': {
@@ -29,7 +29,7 @@ class DesktopKotatsuSourceMethods extends SourceMethods {
 
     final decoded = _decode(result);
     return await compute(
-      DMedia.fromJson,
+      XMedia.fromJson,
       Map<String, dynamic>.from(decoded as Map),
     );
   }
@@ -64,13 +64,13 @@ class DesktopKotatsuSourceMethods extends SourceMethods {
   }
 
   @override
-  Future<List<Video>> getVideoList(DEpisode episode,
+  Future<List<Video>> getVideoList(XEpisode episode,
       {SourceParams? parameters}) async {
     return const [];
   }
 
   @override
-  Future<List<PageUrl>> getPageList(DEpisode episode,
+  Future<List<PageUrl>> getPageList(XEpisode episode,
       {SourceParams? parameters}) async {
     final result = await BridgeDispatcher().invokeMethod('kotatsuGetPageList', {
       'sourceId': source.id,

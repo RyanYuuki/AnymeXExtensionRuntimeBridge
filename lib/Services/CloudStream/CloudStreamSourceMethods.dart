@@ -19,7 +19,7 @@ class CloudStreamSourceMethods extends SourceMethods {
     await AnymeXRuntimeBridge.cancelRequest(token);
 
   @override
-  Future<DMedia> getDetail(DMedia media, {SourceParams? parameters}) async {
+  Future<XMedia> getDetail(XMedia media, {SourceParams? parameters}) async {
     final result = await platform.invokeMethod('getDetail', {
       'apiName': source.id,
       'url': media.url,
@@ -27,7 +27,7 @@ class CloudStreamSourceMethods extends SourceMethods {
     });
 
     return await compute(
-      DMedia.fromCs,
+      XMedia.fromCs,
       Map<String, dynamic>.from(result as Map),
     );
   }
@@ -46,7 +46,7 @@ class CloudStreamSourceMethods extends SourceMethods {
   }
 
   @override
-  Future<List<Video>> getVideoList(DEpisode episode,
+  Future<List<Video>> getVideoList(XEpisode episode,
       {SourceParams? parameters}) async {
     try {
       final result = await platform.invokeMethod('getVideoList', {
@@ -66,7 +66,7 @@ class CloudStreamSourceMethods extends SourceMethods {
       EventChannel('cloudstreamExtensionBridge/videoStream');
 
   @override
-  Stream<Video>? getVideoListStream(DEpisode episode,
+  Stream<Video>? getVideoListStream(XEpisode episode,
       {SourceParams? parameters}) {
     final controller = StreamController<Video>();
 
@@ -111,7 +111,7 @@ class CloudStreamSourceMethods extends SourceMethods {
   }
 
   @override
-  Future<List<PageUrl>> getPageList(DEpisode episode,
+  Future<List<PageUrl>> getPageList(XEpisode episode,
       {SourceParams? parameters}) {
     return Future.value([]);
   }

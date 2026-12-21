@@ -1,7 +1,7 @@
-import 'DMedia.dart';
+import 'XMedia.dart';
 
 class Pages {
-  List<DMedia> list;
+  List<XMedia> list;
   bool hasNextPage;
 
   Pages({required this.list, this.hasNextPage = false});
@@ -10,7 +10,7 @@ class Pages {
     return Pages(
       list: json['list'] != null
           ? (json['list'] as List)
-              .map((e) => DMedia.fromJson(Map<String, dynamic>.from(e)))
+              .map((e) => XMedia.fromJson(Map<String, dynamic>.from(e)))
               .toList()
           : [],
       hasNextPage: json['hasNextPage'] ?? false,
