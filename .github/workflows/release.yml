@@ -91,6 +91,32 @@ jobs:
       - name: Setup Gradle caching
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Restore missing Gradle wrapper JARs
+        run: |
+          for PROJECT in RuntimeBridges/Android RuntimeBridges/Desktop; do
+            JAR="$PROJECT/gradle/wrapper/gradle-wrapper.jar"
+            PROPS="$PROJECT/gradle/wrapper/gradle-wrapper.properties"
+            if [ -f "$JAR" ]; then
+              continue
+            fi
+            if [ ! -f "$PROPS" ]; then
+              echo "::error::$PROPS is missing. Commit the Gradle wrapper files for $PROJECT."
+              exit 1
+            fi
+            VERSION=$(sed -nE 's/^distributionUrl=.*gradle-([0-9][0-9A-Za-z.-]*)-(bin|all)\.zip.*/\1/p' "$PROPS")
+            if [ -z "$VERSION" ]; then
+              echo "::error::Could not read the Gradle version from $PROPS"
+              exit 1
+            fi
+            echo "Restoring $JAR for Gradle $VERSION"
+            # Generate in an empty project so the real build scripts are not evaluated
+            TMP=$(mktemp -d)
+            touch "$TMP/settings.gradle"
+            (cd "$TMP" && gradle wrapper --gradle-version "$VERSION" --no-daemon)
+            mkdir -p "$PROJECT/gradle/wrapper"
+            cp "$TMP/gradle/wrapper/gradle-wrapper.jar" "$JAR"
+          done
+
       - name: Build Android Runtime Host APK
         run: |
           chmod +x RuntimeBridges/Android/gradlew
