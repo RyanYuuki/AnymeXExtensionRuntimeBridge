@@ -194,7 +194,10 @@ object AniyomiSourceMethods {
             "scanlator" to scanlatorVal,
             "fillermark" to safe({ fillermark }, false),
             "summary" to safe({ summary }, ""),
-            "preview_url" to safe({ preview_url }, "")
+            "preview_url" to safe({ preview_url }, ""),
+            "thumbnail" to safe({ preview_url }, ""),
+            "description" to safe({ summary }, ""),
+            "filler" to safe({ fillermark }, false)
         )
         if (seasonNum != null) {
             map["season"] = seasonNum

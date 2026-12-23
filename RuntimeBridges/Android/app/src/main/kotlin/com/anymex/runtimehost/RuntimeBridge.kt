@@ -1534,8 +1534,10 @@ object RuntimeBridge {
             "episode_number" to epNum,
             "season" to seasonNum,
             "scanlator" to it.scanlator,
-            "description" to it.summary,
-            "memo" to it.summary
+            "description" to it.summary?.takeIf { s -> s.isNotBlank() },
+            "memo" to it.summary?.takeIf { s -> s.isNotBlank() },
+            "thumbnail" to it.preview_url?.takeIf { url -> url.isNotBlank() },
+            "filler" to it.fillermark
         )
     }
 

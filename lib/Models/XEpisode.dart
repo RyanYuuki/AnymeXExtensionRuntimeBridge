@@ -1,3 +1,34 @@
+String? _firstNonBlankString(Map<String, dynamic> json, List<String> keys) {
+  for (final key in keys) {
+    final value = json[key]?.toString();
+    if (value != null && value.trim().isNotEmpty) return value;
+  }
+  return null;
+}
+
+bool? _parseOptionalBool(dynamic value) {
+  if (value == null) return null;
+  if (value is bool) return value;
+  if (value is num) return value != 0;
+  final normalized = value.toString().trim().toLowerCase();
+  if (normalized.isEmpty) return null;
+  if (normalized == 'true' || normalized == '1' || normalized == 'yes') {
+    return true;
+  }
+  if (normalized == 'false' || normalized == '0' || normalized == 'no') {
+    return false;
+  }
+  return null;
+}
+
+String _normalizeSeasonValue(dynamic raw) {
+  if (raw == null) return '';
+  if (raw is num) {
+    return raw == raw.toInt() ? raw.toInt().toString() : raw.toString();
+  }
+  return raw.toString().trim();
+}
+
 class XEpisode {
   String? url;
   String? name;
@@ -80,10 +111,13 @@ class XEpisode {
               ? parsedScanlators.join(', ')
               : null),
       scanlators: parsedScanlators,
-      thumbnail: json['thumbnail']?.toString(),
-      description: json['description'],
-      memo: json['memo']?.toString() ?? json['description']?.toString(),
-      filler: json['filler'],
+      thumbnail: _firstNonBlankString(
+        json,
+        ['thumbnail', 'preview_url', 'previewUrl'],
+      ),
+      description: _firstNonBlankString(json, ['description', 'summary']),
+      memo: _firstNonBlankString(json, ['memo', 'description', 'summary']),
+      filler: _parseOptionalBool(json['filler'] ?? json['fillermark']),
       volume: json['volume']?.toString(),
       number: rawNumber,
       language: json['language']?.toString(),
@@ -96,10 +130,14 @@ class XEpisode {
               .map((k, v) => MapEntry(k.toString(), (v as num?)?.toInt()))
           : null,
       episodeNumber: episodeStr,
-      sortMap: json['sortMap'] != null
-          ? Map<String, String>.from(json['sortMap'])
+      sortMap: json['sortMap'] is Map
+          ? (json['sortMap'] as Map).map(
+              (k, v) => MapEntry(k.toString(), v?.toString() ?? ''),
+            )
           : {
-              "season": json['season']?.toString() ?? '',
+              "season": _normalizeSeasonValue(
+                json['season'] ?? json['seasonNumber'] ?? json['season_number'],
+              ),
             },
     );
   }
@@ -112,12 +150,14 @@ class XEpisode {
             json['date_upload']?.toString() ??
             '',
         scanlator: json['scanlator'],
-        thumbnail: json['thumbnail'] ??
-            json['posterUrl'] ??
-            json['extraData']?['thumbnail'],
-        description: json['description'],
-        memo: json['memo']?.toString() ?? json['description']?.toString(),
-        filler: json['filler'],
+        thumbnail: _firstNonBlankString(
+              json,
+              ['thumbnail', 'posterUrl', 'preview_url', 'previewUrl'],
+            ) ??
+            json['extraData']?['thumbnail']?.toString(),
+        description: _firstNonBlankString(json, ['description', 'summary']),
+        memo: _firstNonBlankString(json, ['memo', 'description', 'summary']),
+        filler: _parseOptionalBool(json['filler'] ?? json['fillermark']),
         episodeNumber: json['episodeNumber']?.toString() ??
             json['episode']?.toString() ??
             '1',
