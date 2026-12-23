@@ -19,7 +19,7 @@ class SeanimeExtensions extends Extension {
 
   @override
   String get icon =>
-      'https://raw.githubusercontent.com/5rahim/seanime/main/seanime-web/public/logo_2.png';
+      'https://github.com/5rahim/seanime/raw/main/docs/images/seanime-logo.png';
 
   @override
   bool get supportsAnime => true;

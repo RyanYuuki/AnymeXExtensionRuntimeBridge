@@ -69,7 +69,7 @@ class DesktopTsundokuExtensions extends DesktopExtensionBase {
 
   @override
   String get icon =>
-      'https://raw.githubusercontent.com/tsundoku-otaku/tsundoku/main/app/src/main/ic_launcher-playstore.png';
+      'https://github.com/tsundoku-otaku/tsundoku/raw/main/.github/assets/logo.png';
 
   @override
   bool get supportsAnime => false;

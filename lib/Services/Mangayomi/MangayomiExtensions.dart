@@ -27,7 +27,7 @@ class MangayomiExtensions extends Extension {
 
   @override
   String get icon =>
-      'https://raw.githubusercontent.com/kodjodevf/mangayomi/main/assets/app_icons/icon-red.png';
+      'https://raw.githubusercontent.com/mangayomi-forked/mangayomi-forked/550b992633c77ec8c55ce8052ce6b36338b502df/assets/app_icons/icon_fork.png';
 
   @override
   Source parseSourceJson(Map<String, dynamic> json) => MSource.fromJson(json);

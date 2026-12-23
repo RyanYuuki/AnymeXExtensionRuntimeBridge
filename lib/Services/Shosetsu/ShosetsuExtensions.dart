@@ -25,7 +25,7 @@ class ShosetsuExtensions extends Extension {
 
   @override
   String get icon =>
-      'https://raw.githubusercontent.com/shosetsuorg/shosetsu/development/android/src/main/res/mipmap-xxxhdpi/ic_launcher.png';
+      'https://gitlab.com/uploads/-/system/project/avatar/39099987/ic_launcher-playstore.png?v=1795534708&width=96';
 
   @override
   bool get supportsAnime => false;
