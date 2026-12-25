@@ -26,6 +26,25 @@ class KvStore {
     }
   }
 
+  static Future<void> set(String key, dynamic value) async {
+    final isar = _isar;
+    if (isar == null) return;
+    try {
+      await isar.writeTxn(() async {
+        final existing =
+            await isar.kvEntrys.filter().keyEqualTo(key).findFirst();
+
+        final entry = existing ?? KvEntry();
+        entry.key = key;
+        entry.value = _encode(value);
+
+        await isar.kvEntrys.put(entry);
+      });
+    } catch (e) {
+      Logger.log('KvStore.set failed for "$key": $e');
+    }
+  }
+
   static void setSync(String key, dynamic value) {
     final isar = _isar;
     if (isar == null) return;
@@ -40,19 +59,12 @@ class KvStore {
         isar.kvEntrys.putSync(entry);
       });
     } catch (e) {
-      Logger.log('KvStore.setSync failed for "$key": $e');
-      isar.writeTxn(() async {
-        final existing =
-            await isar.kvEntrys.filter().keyEqualTo(key).findFirst();
-
-        final entry = existing ?? KvEntry();
-        entry.key = key;
-        entry.value = _encode(value);
-
-        await isar.kvEntrys.put(entry);
-      }).catchError((asyncErr) {
-        Logger.log('KvStore async fallback failed for "$key": $asyncErr');
-      });
+      final isAsyncWriteBusy =
+          e is IsarError && e.message.contains('async write transaction');
+      if (!isAsyncWriteBusy) {
+        Logger.log('KvStore.setSync failed for "$key": $e');
+      }
+      set(key, value);
     }
   }
 
@@ -158,7 +170,7 @@ T? getVal<T>(String key, {T? defaultValue}) {
 
 void setVal(String key, dynamic value) async {
   try {
-    KvStore.setSync(key, value);
+    await KvStore.set(key, value);
   } catch (e) {
     Logger.log('Failed to set value for key "$key": $e');
   }
