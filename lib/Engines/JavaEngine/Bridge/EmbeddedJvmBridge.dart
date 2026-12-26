@@ -21,6 +21,7 @@ class EmbeddedJvmBridge {
 
   String? _jarPath;
   bool _loaded = false;
+  Future<void>? _initFuture;
 
   static const _crashWindow = Duration(days: 3);
   static const _maxStartAttempts = 2;
@@ -143,8 +144,15 @@ class EmbeddedJvmBridge {
     Logger.log('[JVM] Runtime up in ${watch.elapsedMilliseconds} ms');
   }
 
-  Future<void> init({required String pluginJarPath}) async {
-    if (_loaded) return;
+  Future<void> init({required String pluginJarPath}) {
+    if (_loaded && _jarPath == pluginJarPath) return Future.value();
+    if (_initFuture != null) return _initFuture!;
+    _initFuture = _doInit(pluginJarPath).whenComplete(() => _initFuture = null);
+    return _initFuture!;
+  }
+
+  Future<void> _doInit(String pluginJarPath) async {
+    if (_loaded && _jarPath == pluginJarPath) return;
     _jarPath = pluginJarPath;
 
     await (_vmStart ??= _startVm().catchError((Object e) {

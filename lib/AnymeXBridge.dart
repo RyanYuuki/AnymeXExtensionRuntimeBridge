@@ -367,6 +367,7 @@ class AnymeXRuntimeBridge {
         Logger.log('setUserAgent failed: $e');
       }
     } else {
+      if (!BridgeDispatcher().isInitialized) return;
       try {
         await BridgeDispatcher().invokeMethod('setUserAgent', {
           'url': url,
@@ -397,6 +398,7 @@ class AnymeXRuntimeBridge {
         return false;
       }
     } else {
+      if (!BridgeDispatcher().isInitialized) return false;
       try {
         final res = await BridgeDispatcher().invokeMethod('setDns', {
           'mode': mode,
@@ -434,6 +436,7 @@ class AnymeXRuntimeBridge {
         Logger.log('clearCookies failed: $e');
       }
     } else {
+      if (!BridgeDispatcher().isInitialized) return;
       try {
         await BridgeDispatcher().invokeMethod('clearCookies', {'url': url});
       } catch (e) {

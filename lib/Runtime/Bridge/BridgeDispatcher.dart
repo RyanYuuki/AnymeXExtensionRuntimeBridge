@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:io';
+import 'package:get/get.dart';
 import 'SidecarBridge.dart';
+import '../RuntimeController.dart';
+import '../RuntimePaths.dart';
 import '../../Engines/JavaEngine/Bridge/EmbeddedJvmBridge.dart';
 
 enum BridgeType { jni, sidecar }
@@ -25,11 +28,22 @@ class BridgeDispatcher {
     await SidecarBridge().initialize(bridgeJarPath);
   }
 
+  Future<void> ensureInitialized() async {
+    if (isInitialized) return;
+    if (!Get.isRegistered<RuntimeController>() ||
+        !RuntimeController.it.isReady.value) {
+      return;
+    }
+    final bridgeJarPath = await RuntimePaths().bridgePath;
+    await initialize(bridgeJarPath);
+  }
+
   Future<dynamic> invokeMethod(
     String method,
     Map<String, dynamic> args, {
     Duration timeout = const Duration(minutes: 2),
   }) async {
+    await ensureInitialized();
     if (Platform.isIOS) {
       return await EmbeddedJvmBridge().invokeMethod(method, args, timeout: timeout);
     }
@@ -59,7 +73,21 @@ class BridgeDispatcher {
       });
       return controller.stream;
     }
-    return SidecarBridge().invokeStreamMethod(method, args);
+    if (isInitialized) {
+      return SidecarBridge().invokeStreamMethod(method, args);
+    }
+    final controller = StreamController<dynamic>();
+    ensureInitialized().then((_) {
+      SidecarBridge().invokeStreamMethod(method, args).listen(
+            controller.add,
+            onError: controller.addError,
+            onDone: controller.close,
+          );
+    }).catchError((err, st) {
+      controller.addError(err, st);
+      controller.close();
+    });
+    return controller.stream;
   }
 
   Future<bool> cancelRequest(String id) async {
