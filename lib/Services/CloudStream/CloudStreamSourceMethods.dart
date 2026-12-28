@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../../anymex_extension_runtime_bridge.dart';
+import '../Mangayomi/Eval/dart/model/filter.dart';
 
 class CloudStreamSourceMethods extends SourceMethods {
   @override
@@ -34,15 +35,64 @@ class CloudStreamSourceMethods extends SourceMethods {
 
   @override
   Future<Pages> getLatestUpdates(int page, {SourceParams? parameters}) async {
-    return Pages(list: [], hasNextPage: false);
+    try {
+      final result = await platform.invokeMethod('getLatestUpdates', {
+        'apiName': source.id,
+        'page': page,
+        if (parameters != null) 'parameters': parameters.toJson(),
+      });
+      if (result is! Map) {
+        return Pages(list: [], hasNextPage: false);
+      }
+      return await compute(
+        Pages.fromJson,
+        Map<String, dynamic>.from(result),
+      );
+    } on MissingPluginException {
+      return Pages(list: [], hasNextPage: false);
+    } catch (e, s) {
+      log("CloudStream getLatestUpdates error: $e - $s");
+      return Pages(list: [], hasNextPage: false);
+    }
   }
 
   @override
   Future<Pages> getPopular(int page, {SourceParams? parameters}) async {
-    return Pages(
-      list: [],
-      hasNextPage: false,
-    );
+    try {
+      final result = await platform.invokeMethod('getPopular', {
+        'apiName': source.id,
+        'page': page,
+        if (parameters != null) 'parameters': parameters.toJson(),
+      });
+      if (result is! Map) {
+        return Pages(list: [], hasNextPage: false);
+      }
+      return await compute(
+        Pages.fromJson,
+        Map<String, dynamic>.from(result),
+      );
+    } on MissingPluginException {
+      return Pages(list: [], hasNextPage: false);
+    } catch (e, s) {
+      log("CloudStream getPopular error: $e - $s");
+      return Pages(list: [], hasNextPage: false);
+    }
+  }
+
+  @override
+  Future<List<dynamic>> getFilterList() async {
+    try {
+      final result = await platform.invokeMethod('getFilterList', {
+        'apiName': source.id,
+      });
+      if (result is! List) return [];
+      return fromJsonFilterValuesToList(result);
+    } on MissingPluginException {
+      return [];
+    } catch (e, s) {
+      log("CloudStream getFilterList error: $e - $s");
+      return [];
+    }
   }
 
   @override
@@ -119,10 +169,26 @@ class CloudStreamSourceMethods extends SourceMethods {
   @override
   Future<Pages> search(String query, int page, List filters,
       {SourceParams? parameters}) async {
+    final serializedFilters = filters.isEmpty
+        ? null
+        : filters
+            .map((f) {
+              if (f is Map) return Map<String, dynamic>.from(f);
+              try {
+                return filterValuesListToJson([f]).first;
+              } catch (_) {
+                return null;
+              }
+            })
+            .whereType<Map<String, dynamic>>()
+            .toList();
+
     final result = await platform.invokeMethod('search', {
       'apiName': source.id,
       'query': query,
       'page': page,
+      if (serializedFilters != null && serializedFilters.isNotEmpty)
+        'filters': serializedFilters,
       if (parameters != null) 'parameters': parameters.toJson(),
     });
 

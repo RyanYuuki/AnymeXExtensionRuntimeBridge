@@ -38,7 +38,156 @@ private fun isInvalidData(data: String): Boolean {
 
 class CloudStreamSourceMethods(val provider: MainAPI) {
 
-    suspend fun search(query: String, page: Int): Map<String, Any?> {
+    private fun validMainPages(): List<MainPageData> {
+        return provider.mainPage.filter { it.data.isNotBlank() || it.name.isNotBlank() }
+    }
+
+    private fun resolveMainPageData(
+        keywords: List<String>,
+        fallbackIndex: Int = 0
+    ): MainPageData? {
+        val pages = validMainPages()
+        if (pages.isEmpty()) return null
+        val match = pages.firstOrNull { mp ->
+            val lower = mp.name.lowercase()
+            keywords.any { lower.contains(it) }
+        }
+        return match ?: pages.getOrNull(fallbackIndex) ?: pages.firstOrNull()
+    }
+
+    suspend fun getMainPage(
+        page: Int,
+        mainPageName: String? = null,
+        mainPageData: String? = null,
+        horizontalImages: Boolean = false
+    ): Map<String, Any?> {
+        if (!provider.hasMainPage) {
+            return mapOf("list" to emptyList<Any>(), "hasNextPage" to false)
+        }
+        val target = when {
+            mainPageData != null || mainPageName != null -> {
+                val pages = validMainPages()
+                pages.firstOrNull {
+                    (mainPageData != null && it.data == mainPageData) ||
+                        (mainPageName != null && it.name.equals(mainPageName, ignoreCase = true))
+                } ?: MainPageData(
+                    name = mainPageName.orEmpty(),
+                    data = mainPageData.orEmpty(),
+                    horizontalImages = horizontalImages
+                )
+            }
+            else -> validMainPages().firstOrNull()
+        } ?: return mapOf("list" to emptyList<Any>(), "hasNextPage" to false)
+
+        return try {
+            val request = MainPageRequest(target.name, target.data, target.horizontalImages)
+            val res = provider.getMainPage(page, request)
+            if (res == null) {
+                Log.w(TAG, "'${provider.name}' getMainPage returned null for '${target.name}' (page $page).")
+                return mapOf("list" to emptyList<Any>(), "hasNextPage" to false)
+            }
+            val items = res.items
+                .flatMap { it.list }
+                .distinctBy { it.url }
+                .map { it.toMap() }
+            Log.i(TAG, "'${provider.name}' getMainPage('${target.name}', page $page) returned ${items.size} items (hasNext = ${res.hasNext}).")
+            mapOf(
+                "list" to items,
+                "hasNextPage" to res.hasNext
+            )
+        } catch (e: NotImplementedError) {
+            Log.w(TAG, "'${provider.name}' does not implement getMainPage.")
+            mapOf("list" to emptyList<Any>(), "hasNextPage" to false)
+        } catch (e: Exception) {
+            Log.e(TAG, "ERROR: '${provider.name}' getMainPage failed for '${target.name}' (page $page)", e)
+            mapOf("list" to emptyList<Any>(), "hasNextPage" to false)
+        }
+    }
+
+    suspend fun getPopular(page: Int): Map<String, Any?> {
+        val target = resolveMainPageData(
+            keywords = listOf("popular", "trending", "top", "hot", "featured", "best"),
+            fallbackIndex = 0
+        ) ?: return mapOf("list" to emptyList<Any>(), "hasNextPage" to false)
+        return getMainPage(page, target.name, target.data, target.horizontalImages)
+    }
+
+    suspend fun getLatestUpdates(page: Int): Map<String, Any?> {
+        val pages = validMainPages()
+        val fallbackIdx = if (pages.size > 1) 1 else 0
+        val target = resolveMainPageData(
+            keywords = listOf("latest", "recent", "new", "update", "airing", "ongoing", "release"),
+            fallbackIndex = fallbackIdx
+        ) ?: return mapOf("list" to emptyList<Any>(), "hasNextPage" to false)
+        return getMainPage(page, target.name, target.data, target.horizontalImages)
+    }
+
+    fun getFilterList(): List<Map<String, Any?>> {
+        if (!provider.hasMainPage) return emptyList()
+        val pages = validMainPages()
+        if (pages.isEmpty()) return emptyList()
+
+        val options = pages.mapIndexed { idx, mp ->
+            mapOf(
+                "type_name" to "SelectOption",
+                "name" to mp.name.ifBlank { "Page ${idx + 1}" },
+                "value" to mp.data
+            )
+        }
+        return listOf(
+            mapOf(
+                "type" to "Select",
+                "type_name" to "SelectFilter",
+                "name" to "Category",
+                "state" to 0,
+                "values" to options
+            )
+        )
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun extractSelectedCategory(filters: List<Any?>?): MainPageData? {
+        if (filters.isNullOrEmpty() || !provider.hasMainPage) return null
+        val pages = validMainPages()
+        if (pages.isEmpty()) return null
+
+        for (raw in filters) {
+            val map = raw as? Map<*, *> ?: continue
+            val typeName = map["type_name"]?.toString()
+            val type = map["type"]?.toString()
+            if (typeName == "SelectFilter" || type == "Select") {
+                val name = map["name"]?.toString()
+                if (name.equals("Category", ignoreCase = true)) {
+                    val stateIndex = (map["state"] as? Number)?.toInt() ?: 0
+                    val values = map["values"] as? List<*>
+                    val selectedOption = values?.getOrNull(stateIndex) as? Map<*, *>
+                    val selectedValue = selectedOption?.get("value")?.toString()
+                    val selectedName = selectedOption?.get("name")?.toString()
+                    return pages.firstOrNull {
+                        (selectedValue != null && it.data == selectedValue) ||
+                            (selectedName != null && it.name.equals(selectedName, ignoreCase = true))
+                    } ?: pages.getOrNull(stateIndex)
+                }
+            }
+        }
+        return null
+    }
+
+    suspend fun search(query: String, page: Int, filters: List<Any?>? = null): Map<String, Any?> {
+        val selectedCategory = extractSelectedCategory(filters)
+        if (selectedCategory != null && query.isBlank()) {
+            Log.i(TAG, "Browsing '${provider.name}' category '${selectedCategory.name}' (page $page)...")
+            return getMainPage(
+                page = page,
+                mainPageName = selectedCategory.name,
+                mainPageData = selectedCategory.data,
+                horizontalImages = selectedCategory.horizontalImages
+            )
+        }
+        if (query.isBlank() && provider.hasMainPage) {
+            return getPopular(page)
+        }
+
         Log.i(TAG, "Searching on '${provider.name}' for '$query' (page $page)...")
         return try {
             val res = provider.search(query, page)
