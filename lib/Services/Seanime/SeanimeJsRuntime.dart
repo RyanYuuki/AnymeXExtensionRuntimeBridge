@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:isolate';
 import 'package:flutter_qjs/flutter_qjs.dart';
 import '../../Logger.dart';
 import '../Nuvio/Bridges/CryptoBridge.dart';
@@ -527,157 +528,8 @@ globalThis.\$store = {
     Map<String, dynamic>? userPrefs,
     Duration timeout = const Duration(seconds: 45),
   }) async {
-    final runtime = getJavascriptRuntime();
-    final domBridge = DomBridge();
-    final resultCompleter = Completer<dynamic>();
-    Timer? jobTimer;
-
-    try {
-      final setToGlobal = runtime
-          .evaluate('(key, val) => { this[key] = val; }')
-          .rawResult as JSInvokable;
-
-      setToGlobal.invoke(['__get_scraper_id', () => sourceId]);
-      setToGlobal.invoke(
-          ['__get_scraper_settings', () => jsonEncode(userPrefs ?? {})]);
-      setToGlobal.invoke(['__get_user_prefs', () => jsonEncode(userPrefs ?? {})]);
-      setToGlobal.invoke(['__get_tmdb_api_key', () => '']);
-      setToGlobal.invoke(['__get_call_args', () => jsonEncode(args)]);
-      setToGlobal.invoke([
-        '__capture_result',
-        (dynamic res) {
-          if (!resultCompleter.isCompleted) {
-            resultCompleter.complete(res);
-          }
-        }
-      ]);
-
-      setToGlobal.invoke([
-        '__native_fetch',
-        (dynamic url, dynamic method, dynamic headers, dynamic kind,
-                dynamic val, dynamic red) =>
-            FetchBridge.executeFetch(
-          url?.toString() ?? '',
-          method?.toString() ?? 'GET',
-          headers?.toString() ?? '{}',
-          kind?.toString() ?? 'NONE',
-          val?.toString() ?? '',
-          red == true,
-        )
-      ]);
-      setToGlobal.invoke([
-        '__cheerio_load',
-        (dynamic html) => domBridge.load(html?.toString() ?? '')
-      ]);
-      setToGlobal.invoke([
-        '__cheerio_select',
-        (dynamic docId, dynamic sel) =>
-            domBridge.select(docId?.toString() ?? '', sel?.toString() ?? '')
-      ]);
-      setToGlobal.invoke([
-        '__cheerio_find',
-        (dynamic docId, dynamic parentId, dynamic sel) => domBridge.find(
-            docId?.toString() ?? '',
-            parentId?.toString() ?? '',
-            sel?.toString() ?? '')
-      ]);
-      setToGlobal.invoke([
-        '__cheerio_text',
-        (dynamic docId, dynamic idsCsv) =>
-            domBridge.text(docId?.toString() ?? '', idsCsv?.toString() ?? '')
-      ]);
-      setToGlobal.invoke([
-        '__cheerio_inner_html',
-        (dynamic docId, dynamic id) =>
-            domBridge.innerHtml(docId?.toString() ?? '', id?.toString() ?? '')
-      ]);
-      setToGlobal.invoke([
-        '__cheerio_html',
-        (dynamic docId, dynamic id) =>
-            domBridge.html(docId?.toString() ?? '', id?.toString() ?? '')
-      ]);
-      setToGlobal.invoke([
-        '__cheerio_attr',
-        (dynamic docId, dynamic id, dynamic name) => domBridge.attr(
-            docId?.toString() ?? '',
-            id?.toString() ?? '',
-            name?.toString() ?? '')
-      ]);
-      setToGlobal.invoke([
-        '__cheerio_next',
-        (dynamic docId, dynamic id) =>
-            domBridge.next(docId?.toString() ?? '', id?.toString() ?? '')
-      ]);
-      setToGlobal.invoke([
-        '__cheerio_prev',
-        (dynamic docId, dynamic id) =>
-            domBridge.prev(docId?.toString() ?? '', id?.toString() ?? '')
-      ]);
-
-      setToGlobal.invoke([
-        '__crypto_digest_hex_raw',
-        (dynamic algo, dynamic hex) =>
-            CryptoBridge.digest(algo?.toString() ?? '', hex?.toString() ?? '')
-      ]);
-      setToGlobal.invoke([
-        '__crypto_hmac_hex_raw',
-        (dynamic algo, dynamic key, dynamic hex) => CryptoBridge.hmac(
-            algo?.toString() ?? '',
-            key?.toString() ?? '',
-            hex?.toString() ?? '')
-      ]);
-      setToGlobal.invoke([
-        '__crypto_pbkdf2_hex',
-        (dynamic pass, dynamic salt, dynamic iter, dynamic keySize,
-                dynamic algo) =>
-            CryptoBridge.pbkdf2(
-                pass?.toString() ?? '',
-                salt?.toString() ?? '',
-                int.tryParse(iter?.toString() ?? '') ?? 1000,
-                int.tryParse(keySize?.toString() ?? '') ?? 256,
-                algo?.toString() ?? 'SHA-256')
-      ]);
-      setToGlobal.invoke([
-        '__crypto_aes_encrypt_hex',
-        (dynamic mode, dynamic key, dynamic iv, dynamic data) =>
-            CryptoBridge.aesEncrypt(
-                mode?.toString() ?? '',
-                key?.toString() ?? '',
-                iv?.toString() ?? '',
-                data?.toString() ?? '')
-      ]);
-      setToGlobal.invoke([
-        '__crypto_aes_decrypt_hex',
-        (dynamic mode, dynamic key, dynamic iv, dynamic data) =>
-            CryptoBridge.aesDecrypt(
-                mode?.toString() ?? '',
-                key?.toString() ?? '',
-                iv?.toString() ?? '',
-                data?.toString() ?? '')
-      ]);
-      setToGlobal.invoke([
-        '__crypto_get_random_values_hex',
-        (dynamic len) => CryptoBridge.getRandomValues(
-            int.tryParse(len?.toString() ?? '') ?? 16)
-      ]);
-      setToGlobal.invoke([
-        '__crypto_utf8_to_hex',
-        (dynamic str) => CryptoBridge.utf8ToHex(str?.toString() ?? '')
-      ]);
-      setToGlobal.invoke([
-        '__crypto_hex_to_utf8',
-        (dynamic hex) => CryptoBridge.hexToUtf8(hex?.toString() ?? '')
-      ]);
-      setToGlobal.invoke([
-        '__parse_url',
-        (dynamic url, dynamic base) =>
-            _parseUrl(url?.toString() ?? '', base?.toString() ?? '')
-      ]);
-      _freeJs(setToGlobal);
-
-      final jsPayload = _stripTypeScript(payload);
-
-      final fullScript = '''
+    final jsPayload = _stripTypeScript(payload);
+    final fullScript = '''
 ${NuvioJsPolyfills.staticPolyfillCode}
 $_seanimeShims
 var module = { exports: {} };
@@ -706,98 +558,235 @@ $jsPayload
 })();
 ''';
 
-      final evalResult = runtime.evaluate(fullScript);
-      if (evalResult.isError) {
-        final errStr = evalResult.stringResult;
-        final m = RegExp(r'<eval>:(\d+)').firstMatch(errStr);
-        if (m != null) {
-          final lineNo = int.tryParse(m.group(1) ?? '') ?? 0;
-          final lines = fullScript.split('\n');
-          if (lineNo > 0 && lineNo <= lines.length) {
-            final start = (lineNo - 2).clamp(0, lines.length - 1);
-            final end = (lineNo + 1).clamp(0, lines.length);
-            Logger.log('Seanime[$sourceId] JS error context:\n${lines.sublist(start, end).join('\n')}');
-          }
-        }
-        throw Exception('JS compile/eval error: $errStr');
+    final hostPort = ReceivePort();
+    final completer = Completer<dynamic>();
+    SendPort? workerPort;
+    Isolate? isolate;
+    var done = false;
+
+    final timer = Timer(timeout, () {
+      if (!done && !completer.isCompleted) {
+        done = true;
+        completer.complete(
+          jsonEncode({'__error': 'Seanime JS timeout on $methodName'}),
+        );
       }
+    });
 
-      jobTimer = Timer.periodic(const Duration(milliseconds: 10), (_) {
-        try {
-          runtime.executePendingJob();
-        } catch (_) {}
-      });
+    hostPort.listen((message) async {
+      if (done) return;
+      if (message is SendPort) {
+        workerPort = message;
+        return;
+      }
+      if (message is! Map) return;
+      final kind = message['kind']?.toString();
+      switch (kind) {
+        case 'result':
+          done = true;
+          if (!completer.isCompleted) {
+            if (message['error'] != null) {
+              completer.complete(
+                jsonEncode({'__error': message['error'].toString()}),
+              );
+            } else {
+              completer.complete(message['data']);
+            }
+          }
+          break;
+        case 'log':
+          Logger.log(message['message']?.toString() ?? '');
+          break;
+        case 'fetch':
+          final id = message['id'] as int;
+          String response;
+          try {
+            response = await FetchBridge.executeFetch(
+              message['url']?.toString() ?? '',
+              message['method']?.toString() ?? 'GET',
+              message['headers']?.toString() ?? '{}',
+              message['bodyKind']?.toString() ?? 'NONE',
+              message['bodyValue']?.toString() ?? '',
+              message['followRedirects'] == true,
+            );
+          } catch (e) {
+            response = jsonEncode({
+              'status': 0,
+              'statusText': e.toString(),
+              'headers': <String, String>{},
+              'body': '',
+              'url': message['url']?.toString() ?? '',
+            });
+          }
+          if (!done) {
+            workerPort?.send({'kind': 'fetch_reply', 'id': id, 'data': response});
+          }
+          break;
+      }
+    });
 
-      final raw = await resultCompleter.future.timeout(
-        timeout,
-        onTimeout: () =>
-            jsonEncode({'__error': 'Seanime JS timeout on $methodName'}),
+    dynamic raw;
+    try {
+      isolate = await Isolate.spawn(
+        _seanimeWorkerMain,
+        {
+          'sendPort': hostPort.sendPort,
+          'sourceId': sourceId,
+          'fullScript': fullScript,
+          'userPrefsJson': jsonEncode(userPrefs ?? {}),
+          'callArgsJson': jsonEncode(args),
+        },
+        debugName: 'Seanime[$sourceId].$methodName',
       );
-
-      final decoded = raw is String ? jsonDecode(raw) : raw;
-      if (decoded is Map && decoded['__error'] != null) {
-        Logger.log(
-            'SeanimeJsRuntime[$sourceId].$methodName error: ${decoded['__error']}');
-        throw Exception(decoded['__error'].toString());
-      }
-      if (decoded is Map && decoded['__ok'] == true) {
-        return decoded['data'];
-      }
-      return decoded;
+      raw = await completer.future;
     } finally {
-      jobTimer?.cancel();
-      domBridge.clear();
-      try {
-        runtime.localContext.clear();
-      } catch (_) {}
-      try {
-        runtime.evaluate('''
-          if (typeof FLUTTER_NATIVEJS_PENDING_PROMISES !== 'undefined') {
-            FLUTTER_NATIVEJS_PENDING_PROMISES = {};
-          }
-          delete globalThis.FLUTTER_NATIVEJS_PENDING_PROMISES;
-          delete globalThis.FLUTTER_NATIVEJS_REGISTER_PROMISE;
-          delete globalThis.FLUTTER_NATIVEJS_CLEAN_PROMISE;
-          delete globalThis.FLUTTER_NATIVEJS_IS_PENDING_PROMISE;
-          delete globalThis.FLUTTER_NATIVEJS_IS_FULLFILLED_PROMISE;
-          delete globalThis.FLUTTER_NATIVEJS_IS_REJECTED_PROMISE;
-          delete globalThis.FLUTTER_NATIVEJS_MakeQuerablePromise;
-          delete globalThis.\$store;
-          delete globalThis.\$getUserPreference;
-          delete globalThis.\$isOffline;
-          delete globalThis.\$toString;
-          delete globalThis.LoadDoc;
-          delete globalThis.Doc;
-          delete globalThis.__get_scraper_id;
-          delete globalThis.__get_scraper_settings;
-          delete globalThis.__get_user_prefs;
-          delete globalThis.__get_tmdb_api_key;
-          delete globalThis.__get_call_args;
-          delete globalThis.__capture_result;
-          delete globalThis.__native_fetch;
-          delete globalThis.__cheerio_load;
-          delete globalThis.__cheerio_select;
-          delete globalThis.__cheerio_find;
-          delete globalThis.__cheerio_text;
-          delete globalThis.__cheerio_inner_html;
-          delete globalThis.__cheerio_html;
-          delete globalThis.__cheerio_attr;
-          delete globalThis.__cheerio_next;
-          delete globalThis.__cheerio_prev;
-          delete globalThis.__crypto_digest_hex_raw;
-          delete globalThis.__crypto_hmac_hex_raw;
-          delete globalThis.__crypto_pbkdf2_hex;
-          delete globalThis.__crypto_aes_encrypt_hex;
-          delete globalThis.__crypto_aes_decrypt_hex;
-          delete globalThis.__crypto_get_random_values_hex;
-          delete globalThis.__crypto_utf8_to_hex;
-          delete globalThis.__crypto_hex_to_utf8;
-          delete globalThis.__parse_url;
-        ''');
-      } catch (_) {}
-      try {
-        runtime.dispose();
-      } catch (_) {}
+      done = true;
+      timer.cancel();
+      hostPort.close();
+      isolate?.kill(priority: Isolate.immediate);
     }
+
+    final decoded = raw is String ? jsonDecode(raw) : raw;
+    if (decoded is Map && decoded['__error'] != null) {
+      Logger.log(
+          'SeanimeJsRuntime[$sourceId].$methodName error: ${decoded['__error']}');
+      throw Exception(decoded['__error'].toString());
+    }
+    if (decoded is Map && decoded['__ok'] == true) {
+      return decoded['data'];
+    }
+    return decoded;
+  }
+}
+
+Future<void> _seanimeWorkerMain(Map<String, dynamic> init) async {
+  final SendPort hostSendPort = init['sendPort'] as SendPort;
+  final String sourceId = init['sourceId'] as String;
+  final String fullScript = init['fullScript'] as String;
+  final String userPrefsJson = init['userPrefsJson'] as String;
+  final String callArgsJson = init['callArgsJson'] as String;
+
+  final workerPort = ReceivePort();
+  hostSendPort.send(workerPort.sendPort);
+
+  int nextFetchId = 1;
+  final pendingFetches = <int, Completer<String>>{};
+
+  workerPort.listen((message) {
+    if (message is! Map) return;
+    if (message['kind'] == 'fetch_reply') {
+      final id = message['id'] as int;
+      pendingFetches.remove(id)?.complete(message['data']?.toString() ?? '');
+    }
+  });
+
+  Future<String> remoteFetch(
+    dynamic url,
+    dynamic method,
+    dynamic headers,
+    dynamic kind,
+    dynamic val,
+    dynamic red,
+  ) {
+    final id = nextFetchId++;
+    final completer = Completer<String>();
+    pendingFetches[id] = completer;
+    hostSendPort.send({
+      'kind': 'fetch',
+      'id': id,
+      'url': url?.toString() ?? '',
+      'method': method?.toString() ?? 'GET',
+      'headers': headers?.toString() ?? '{}',
+      'bodyKind': kind?.toString() ?? 'NONE',
+      'bodyValue': val?.toString() ?? '',
+      'followRedirects': red == true,
+    });
+    return completer.future;
+  }
+
+  final runtime = getJavascriptRuntime();
+  final domBridge = DomBridge();
+  final resultCompleter = Completer<dynamic>();
+  Timer? jobTimer;
+
+  try {
+    final setToGlobal = runtime
+        .evaluate('(key, val) => { this[key] = val; }')
+        .rawResult as JSInvokable;
+    setToGlobal.invoke(['__get_scraper_id', () => sourceId]);
+    setToGlobal.invoke(['__get_scraper_settings', () => userPrefsJson]);
+    setToGlobal.invoke(['__get_user_prefs', () => userPrefsJson]);
+    setToGlobal.invoke(['__get_tmdb_api_key', () => '']);
+    setToGlobal.invoke(['__get_call_args', () => callArgsJson]);
+    setToGlobal.invoke([
+      '__capture_result',
+      (dynamic res) {
+        if (!resultCompleter.isCompleted) {
+          resultCompleter.complete(res);
+        }
+      }
+    ]);
+    setToGlobal.invoke(['__native_fetch', remoteFetch]);
+    setToGlobal.invoke(['__cheerio_load', (dynamic html) => domBridge.load(html?.toString() ?? '')]);
+    setToGlobal.invoke(['__cheerio_select', (dynamic docId, dynamic sel) => domBridge.select(docId?.toString() ?? '', sel?.toString() ?? '')]);
+    setToGlobal.invoke(['__cheerio_find', (dynamic docId, dynamic parentId, dynamic sel) => domBridge.find(docId?.toString() ?? '', parentId?.toString() ?? '', sel?.toString() ?? '')]);
+    setToGlobal.invoke(['__cheerio_text', (dynamic docId, dynamic idsCsv) => domBridge.text(docId?.toString() ?? '', idsCsv?.toString() ?? '')]);
+    setToGlobal.invoke(['__cheerio_inner_html', (dynamic docId, dynamic id) => domBridge.innerHtml(docId?.toString() ?? '', id?.toString() ?? '')]);
+    setToGlobal.invoke(['__cheerio_html', (dynamic docId, dynamic id) => domBridge.html(docId?.toString() ?? '', id?.toString() ?? '')]);
+    setToGlobal.invoke(['__cheerio_attr', (dynamic docId, dynamic id, dynamic name) => domBridge.attr(docId?.toString() ?? '', id?.toString() ?? '', name?.toString() ?? '')]);
+    setToGlobal.invoke(['__cheerio_next', (dynamic docId, dynamic id) => domBridge.next(docId?.toString() ?? '', id?.toString() ?? '')]);
+    setToGlobal.invoke(['__cheerio_prev', (dynamic docId, dynamic id) => domBridge.prev(docId?.toString() ?? '', id?.toString() ?? '')]);
+    setToGlobal.invoke(['__crypto_digest_hex_raw', (dynamic algo, dynamic hex) => CryptoBridge.digest(algo?.toString() ?? '', hex?.toString() ?? '')]);
+    setToGlobal.invoke(['__crypto_hmac_hex_raw', (dynamic algo, dynamic key, dynamic hex) => CryptoBridge.hmac(algo?.toString() ?? '', key?.toString() ?? '', hex?.toString() ?? '')]);
+    setToGlobal.invoke(['__crypto_pbkdf2_hex', (dynamic pass, dynamic salt, dynamic iter, dynamic keySize, dynamic algo) => CryptoBridge.pbkdf2(pass?.toString() ?? '', salt?.toString() ?? '', int.tryParse(iter?.toString() ?? '') ?? 1000, int.tryParse(keySize?.toString() ?? '') ?? 256, algo?.toString() ?? 'SHA-256')]);
+    setToGlobal.invoke(['__crypto_aes_encrypt_hex', (dynamic mode, dynamic key, dynamic iv, dynamic data) => CryptoBridge.aesEncrypt(mode?.toString() ?? '', key?.toString() ?? '', iv?.toString() ?? '', data?.toString() ?? '')]);
+    setToGlobal.invoke(['__crypto_aes_decrypt_hex', (dynamic mode, dynamic key, dynamic iv, dynamic data) => CryptoBridge.aesDecrypt(mode?.toString() ?? '', key?.toString() ?? '', iv?.toString() ?? '', data?.toString() ?? '')]);
+    setToGlobal.invoke(['__crypto_get_random_values_hex', (dynamic len) => CryptoBridge.getRandomValues(int.tryParse(len?.toString() ?? '') ?? 16)]);
+    setToGlobal.invoke(['__crypto_utf8_to_hex', (dynamic str) => CryptoBridge.utf8ToHex(str?.toString() ?? '')]);
+    setToGlobal.invoke(['__crypto_hex_to_utf8', (dynamic hex) => CryptoBridge.hexToUtf8(hex?.toString() ?? '')]);
+    setToGlobal.invoke(['__parse_url', (dynamic url, dynamic base) => SeanimeJsRuntime._parseUrl(url?.toString() ?? '', base?.toString() ?? '')]);
+    SeanimeJsRuntime._freeJs(setToGlobal);
+
+    final evalResult = runtime.evaluate(fullScript);
+    if (evalResult.isError) {
+      final errStr = evalResult.stringResult;
+      final m = RegExp(r'<eval>:(\d+)').firstMatch(errStr);
+      if (m != null) {
+        final lineNo = int.tryParse(m.group(1) ?? '') ?? 0;
+        final lines = fullScript.split('\n');
+        if (lineNo > 0 && lineNo <= lines.length) {
+          final start = (lineNo - 2).clamp(0, lines.length - 1);
+          final end = (lineNo + 1).clamp(0, lines.length);
+          hostSendPort.send({
+            'kind': 'log',
+            'message':
+                'Seanime[$sourceId] JS error context:\n${lines.sublist(start, end).join('\n')}',
+          });
+        }
+      }
+      throw Exception('JS compile/eval error: $errStr');
+    }
+
+    jobTimer = Timer.periodic(const Duration(milliseconds: 10), (_) {
+      try {
+        runtime.executePendingJob();
+      } catch (_) {}
+    });
+
+    final raw = await resultCompleter.future;
+    hostSendPort.send({'kind': 'result', 'data': raw});
+  } catch (e) {
+    hostSendPort.send({'kind': 'result', 'error': e.toString()});
+  } finally {
+    jobTimer?.cancel();
+    domBridge.clear();
+    for (final c in pendingFetches.values) {
+      if (!c.isCompleted) c.complete('');
+    }
+    pendingFetches.clear();
+    workerPort.close();
+    try {
+      runtime.dispose();
+    } catch (_) {}
   }
 }
