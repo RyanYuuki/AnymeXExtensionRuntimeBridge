@@ -75,7 +75,7 @@ class SeanimeExtensions extends Extension {
     }
   }
 
-  void _saveInstalled(SeanimeSource src) {
+  Future<void> _saveInstalled(SeanimeSource src) async {
     final rawIds = getVal<String>(_installedIdsKey);
     final ids = <String>[];
     if (rawIds != null && rawIds.isNotEmpty) {
@@ -87,15 +87,15 @@ class SeanimeExtensions extends Extension {
     if (extId.isEmpty) return;
     if (!ids.contains(extId)) {
       ids.add(extId);
-      setVal(_installedIdsKey, jsonEncode(ids));
+      await KvStore.set(_installedIdsKey, jsonEncode(ids));
     }
-    setVal('seanime_ext_$extId', jsonEncode(src.toJson()));
+    await KvStore.set('seanime_ext_$extId', jsonEncode(src.toJson()));
     if (src.payload != null && src.payload!.isNotEmpty) {
-      setVal('seanime_payload_$extId', src.payload!);
+      await KvStore.set('seanime_payload_$extId', src.payload!);
     }
   }
 
-  void _removeInstalled(String extId) {
+  Future<void> _removeInstalled(String extId) async {
     final rawIds = getVal<String>(_installedIdsKey);
     if (rawIds != null && rawIds.isNotEmpty) {
       try {
@@ -103,11 +103,11 @@ class SeanimeExtensions extends Extension {
             .map((e) => e.toString())
             .where((e) => e != extId)
             .toList();
-        setVal(_installedIdsKey, jsonEncode(ids));
+        await KvStore.set(_installedIdsKey, jsonEncode(ids));
       } catch (_) {}
     }
-    setVal('seanime_ext_$extId', '');
-    setVal('seanime_payload_$extId', '');
+    await KvStore.set('seanime_ext_$extId', '');
+    await KvStore.set('seanime_payload_$extId', '');
   }
 
   @override
@@ -205,7 +205,7 @@ class SeanimeExtensions extends Extension {
     }
 
     s.managerId ??= id;
-    _saveInstalled(s);
+    await _saveInstalled(s);
     await fetchInstalledAnimeExtensions();
     await fetchInstalledMangaExtensions();
   }
@@ -214,7 +214,7 @@ class SeanimeExtensions extends Extension {
   Future<void> uninstallSource(Source source) async {
     final extId = source.id;
     if (extId == null || extId.isEmpty) return;
-    _removeInstalled(extId);
+    await _removeInstalled(extId);
     await fetchInstalledAnimeExtensions();
     await fetchInstalledMangaExtensions();
   }

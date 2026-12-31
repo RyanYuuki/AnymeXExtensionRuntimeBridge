@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import '../ExtensionBridge.dart';
 
 class _CachedResponse {
   final String body;
@@ -20,7 +21,15 @@ class _CachedResponse {
 class SharedHttpClient {
   SharedHttpClient._();
 
-  static final http.Client client = http.Client();
+  static final http.Client _fallbackClient = http.Client();
+
+  static http.Client get client {
+    try {
+      return AnymeXExtensionBridge.context.http ?? _fallbackClient;
+    } catch (_) {
+      return _fallbackClient;
+    }
+  }
   static final Map<String, Future<http.Response>> _inFlightGets = {};
   static final LinkedHashMap<String, _CachedResponse> _cache =
       LinkedHashMap<String, _CachedResponse>();

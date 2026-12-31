@@ -8,6 +8,7 @@ import 'package:get/get.dart';
 import 'package:archive/archive_io.dart';
 
 import '../../Logger.dart';
+import '../../Network/SharedHttpClient.dart';
 import '../../Settings/KvStore.dart';
 import 'package:collection/collection.dart';
 import '../../Models/Source.dart';
@@ -191,7 +192,7 @@ class DesktopCloudStreamExtensions extends DesktopExtensionBase {
     final repoResults = await Future.wait(
       repos.map((repo) async {
         try {
-          final response = await http.get(Uri.parse(repo.url));
+          final response = await SharedHttpClient.client.get(Uri.parse(repo.url));
           if (response.statusCode == 200) {
             final List<dynamic> data =
                 await compute(_decodeJsonList, response.body);
@@ -235,7 +236,7 @@ class DesktopCloudStreamExtensions extends DesktopExtensionBase {
 
     late final http.Response response;
     try {
-      response = await http.get(Uri.parse(repoUrl));
+      response = await SharedHttpClient.client.get(Uri.parse(repoUrl));
     } catch (e) {
       Logger.log("CloudStream repo unreachable: $repoUrl — $e");
       throw Exception("Failed to reach repo URL: $repoUrl");
@@ -333,7 +334,7 @@ class DesktopCloudStreamExtensions extends DesktopExtensionBase {
 
         if (jarUrl != null) {
           Logger.log("Fetching JVM JAR file...");
-          final jarRes = await http.get(Uri.parse(jarUrl));
+          final jarRes = await SharedHttpClient.client.get(Uri.parse(jarUrl));
           if (jarRes.statusCode != 200) {
             throw Exception("Failed to fetch .jar from $jarUrl: HTTP ${jarRes.statusCode}");
           }
@@ -348,7 +349,7 @@ class DesktopCloudStreamExtensions extends DesktopExtensionBase {
 
           try {
             Logger.log("Fetching CS3 file $pluginUrl for processing...");
-            final cs3Res = await http.get(Uri.parse(pluginUrl));
+            final cs3Res = await SharedHttpClient.client.get(Uri.parse(pluginUrl));
             if (cs3Res.statusCode != 200) {
               throw Exception("Failed to fetch .cs3 zip from $pluginUrl: HTTP ${cs3Res.statusCode}");
             }

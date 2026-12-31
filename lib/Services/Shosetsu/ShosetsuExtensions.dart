@@ -251,10 +251,10 @@ class ShosetsuExtensions extends Extension {
     }
     if (!ids.contains(extId)) {
       ids.add(extId);
-      setVal(_installedIdsKey, jsonEncode(ids));
+      await KvStore.set(_installedIdsKey, jsonEncode(ids));
     }
-    setVal('shosetsu_lua_$extId', s.luaCode!);
-    setVal('shosetsu_ext_$extId', jsonEncode(s.toJson()));
+    await KvStore.set('shosetsu_lua_$extId', s.luaCode!);
+    await KvStore.set('shosetsu_ext_$extId', jsonEncode(s.toJson()));
 
     await fetchInstalledNovelExtensions();
   }
@@ -280,11 +280,11 @@ class ShosetsuExtensions extends Extension {
             .map((e) => e.toString())
             .where((e) => e != extId)
             .toList();
-        setVal(_installedIdsKey, jsonEncode(ids));
+        await KvStore.set(_installedIdsKey, jsonEncode(ids));
       } catch (_) {}
     }
-    setVal('shosetsu_lua_$extId', '');
-    setVal('shosetsu_ext_$extId', '');
+    await KvStore.set('shosetsu_lua_$extId', '');
+    await KvStore.set('shosetsu_ext_$extId', '');
 
     await fetchInstalledNovelExtensions();
   }

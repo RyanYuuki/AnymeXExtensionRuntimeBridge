@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import '../../Network/SharedHttpClient.dart';
 
 class AnimeTmdbResolution {
   final String tmdbId;
@@ -16,7 +17,7 @@ class AnimeTmdbResolution {
 }
 
 class AnimeIdMapping {
-  static final http.Client _client = http.Client();
+  static http.Client get _client => SharedHttpClient.client;
   static const String _defaultTmdbApiKey = '439c478a771f35c05022f9feabcca01c';
   static final RegExp _animeIdPattern =
       RegExp(r'^(mal|kitsu|anilist|al):([1-9][0-9]*)$');

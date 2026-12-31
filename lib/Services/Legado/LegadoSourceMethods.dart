@@ -11,6 +11,7 @@ import '../../Models/Source.dart';
 import '../../Models/SourceParams.dart';
 import '../../Models/SourcePreference.dart';
 import '../../Models/Video.dart';
+import '../../Network/SharedHttpClient.dart';
 import 'Models/LegadoSource.dart';
 import 'RuleEngine/LegadoRuleEngine.dart';
 
@@ -25,7 +26,7 @@ class LegadoSourceMethods extends SourceMethods {
 
   LegadoSourceMethods(Source source) : source = source as LegadoSource;
 
-  static final http.Client _client = http.Client();
+  static http.Client get _client => SharedHttpClient.client;
 
   Map<String, String> _buildHeaders([Map<String, String>? extra]) {
     final headers = <String, String>{

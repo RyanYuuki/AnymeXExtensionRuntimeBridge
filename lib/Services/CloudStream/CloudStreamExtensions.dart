@@ -10,6 +10,7 @@ import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 
 import '../../Logger.dart';
+import '../../Network/SharedHttpClient.dart';
 import '../../Settings/KvStore.dart';
 import '../../anymex_extension_runtime_bridge.dart';
 import 'CloudStreamSourceMethods.dart';
@@ -129,7 +130,7 @@ class CloudStreamExtensions extends Extension {
     final repoResults = await Future.wait(
       repos.map((repo) async {
         try {
-          final response = await http.get(Uri.parse(repo.url));
+          final response = await SharedHttpClient.client.get(Uri.parse(repo.url));
           if (response.statusCode == 200) {
             final List<dynamic> data =
                 await compute(_decodeJsonList, response.body);
@@ -295,7 +296,7 @@ class CloudStreamExtensions extends Extension {
         Logger.log(
             "Downloading CloudStream plugin: ${source.name} from ${source.pluginUrl}");
 
-        final response = await http.get(Uri.parse(source.pluginUrl!));
+        final response = await SharedHttpClient.client.get(Uri.parse(source.pluginUrl!));
         if (response.statusCode != 200) {
           throw Exception(
               "Failed to download plugin: HTTP ${response.statusCode}");
@@ -442,7 +443,7 @@ class CloudStreamExtensions extends Extension {
 
     late final http.Response response;
     try {
-      response = await http.get(Uri.parse(repoUrl));
+      response = await SharedHttpClient.client.get(Uri.parse(repoUrl));
     } catch (e) {
       Logger.log("CloudStream repo unreachable: $repoUrl — $e");
       throw Exception("Failed to reach repo URL: $repoUrl");

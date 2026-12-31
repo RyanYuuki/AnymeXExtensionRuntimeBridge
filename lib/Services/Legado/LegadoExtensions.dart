@@ -6,12 +6,13 @@ import '../../Extensions/Extensions.dart';
 import '../../Extensions/SourceMethods.dart';
 import '../../Logger.dart';
 import '../../Models/Source.dart';
+import '../../Network/SharedHttpClient.dart';
 import '../../Settings/KvStore.dart';
 import 'LegadoSourceMethods.dart';
 import 'Models/LegadoSource.dart';
 
 class LegadoExtensions extends Extension {
-  static final http.Client _client = http.Client();
+  static http.Client get _client => SharedHttpClient.client;
 
   @override
   String get id => 'legado';

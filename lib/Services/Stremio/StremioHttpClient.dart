@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import '../../Network/SharedHttpClient.dart';
 
 class _CachedStremioResponse {
   final String body;
@@ -13,7 +14,7 @@ class _CachedStremioResponse {
 }
 
 class StremioHttpClient {
-  static final http.Client _client = http.Client();
+  static http.Client get _client => SharedHttpClient.client;
   static final Map<String, Future<String>> _inFlightRequests = {};
   static final LinkedHashMap<String, _CachedStremioResponse> _responseCache =
       LinkedHashMap<String, _CachedStremioResponse>();
