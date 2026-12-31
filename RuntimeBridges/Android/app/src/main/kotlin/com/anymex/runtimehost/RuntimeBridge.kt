@@ -79,7 +79,8 @@ object RuntimeBridge {
         val sourcePlugin: String?,
         val iconUrl: String?,
         val internalName: String?,
-        val hasSettings: Boolean = false
+        val hasSettings: Boolean = false,
+        val hasMainPage: Boolean = false
     )
 
     @JvmOverloads
@@ -1132,7 +1133,8 @@ object RuntimeBridge {
                             sourcePlugin = provider.sourcePlugin,
                             iconUrl = data?.iconUrl,
                             internalName = data?.internalName,
-                            hasSettings = hasSettings
+                            hasSettings = hasSettings,
+                            hasMainPage = provider.hasMainPage
                         )
                         Log.d(TAG, "Registered CloudStream Provider: ${provider.name}")
                     }
@@ -1186,6 +1188,9 @@ object RuntimeBridge {
                 "internalName" to (provider.internalName ?: provider.name),
                 "itemType" to 1,
                 "hasSettings" to provider.hasSettings,
+                "hasMainPage" to provider.hasMainPage,
+                "supportsPopular" to provider.hasMainPage,
+                "supportsLatest" to provider.hasMainPage,
             )
         }
     }
@@ -1263,24 +1268,79 @@ object RuntimeBridge {
 
     @JvmStatic
     @JvmOverloads
+    fun csGetPopular(
+        context: Context,
+        apiName: String,
+        page: Int,
+        parameters: Map<String, Any?>? = null,
+    ): Map<String, Any?> {
+        val token = parameters?.get("token") as? String
+        val job = scope.async {
+            val provider = APIHolder.apis.find { it.name.equals(apiName, ignoreCase = true) }
+                ?: return@async mapOf("list" to emptyList<Any>(), "hasNextPage" to false)
+            com.anymex.runtimehost.cloudstream.CloudStreamSourceMethods(provider).getPopular(page)
+        }
+        if (token != null) activeRequests[token] = job
+        return try {
+            runBlocking { job.await() }
+        } finally {
+            if (token != null) activeRequests.remove(token)
+        }
+    }
+
+    @JvmStatic
+    @JvmOverloads
+    fun csGetLatestUpdates(
+        context: Context,
+        apiName: String,
+        page: Int,
+        parameters: Map<String, Any?>? = null,
+    ): Map<String, Any?> {
+        val token = parameters?.get("token") as? String
+        val job = scope.async {
+            val provider = APIHolder.apis.find { it.name.equals(apiName, ignoreCase = true) }
+                ?: return@async mapOf("list" to emptyList<Any>(), "hasNextPage" to false)
+            com.anymex.runtimehost.cloudstream.CloudStreamSourceMethods(provider).getLatestUpdates(page)
+        }
+        if (token != null) activeRequests[token] = job
+        return try {
+            runBlocking { job.await() }
+        } finally {
+            if (token != null) activeRequests.remove(token)
+        }
+    }
+
+    @JvmStatic
+    fun csGetFilterList(
+        context: Context,
+        apiName: String,
+    ): List<Map<String, Any?>> {
+        val provider = APIHolder.apis.find { it.name.equals(apiName, ignoreCase = true) }
+            ?: return emptyList()
+        return com.anymex.runtimehost.cloudstream.CloudStreamSourceMethods(provider).getFilterList()
+    }
+
+    @JvmStatic
+    @JvmOverloads
     fun csSearch(
         context: Context,
         query: String,
         apiName: String?,
         page: Int,
         parameters: Map<String, Any?>? = null,
+        filters: List<Any?>? = null,
     ): Map<String, Any?> {
         val token = parameters?.get("token") as? String
         val job = scope.async {
             if (apiName != null) {
                 val provider = APIHolder.apis.find { it.name.equals(apiName, ignoreCase = true) }
                     ?: return@async mapOf("list" to emptyList<Any>(), "hasNextPage" to false)
-                com.anymex.runtimehost.cloudstream.CloudStreamSourceMethods(provider).search(query, page)
+                com.anymex.runtimehost.cloudstream.CloudStreamSourceMethods(provider).search(query, page, filters)
             } else {
                 val allItems = APIHolder.apis.flatMap { provider ->
                     @Suppress("UNCHECKED_CAST")
                     com.anymex.runtimehost.cloudstream.CloudStreamSourceMethods(provider)
-                        .search(query, page)["list"] as? List<Map<String, Any?>> ?: emptyList()
+                        .search(query, page, filters)["list"] as? List<Map<String, Any?>> ?: emptyList()
                 }
                 mapOf("list" to allItems, "hasNextPage" to false)
             }

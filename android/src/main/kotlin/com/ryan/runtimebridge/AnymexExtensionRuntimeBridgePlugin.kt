@@ -701,12 +701,29 @@ class AnymexExtensionRuntimeBridgePlugin : FlutterPlugin, ActivityAware {
                             }
                         call("csLoadPlugin", ctx, path)
                     }
+                    "getPopular" -> {
+                        call("csGetPopular", ctx,
+                            call.argument<String>("apiName") ?: "",
+                            call.argument<Int>("page") ?: 1,
+                            call.argument<Map<String, Any?>>("parameters"))
+                    }
+                    "getLatestUpdates" -> {
+                        call("csGetLatestUpdates", ctx,
+                            call.argument<String>("apiName") ?: "",
+                            call.argument<Int>("page") ?: 1,
+                            call.argument<Map<String, Any?>>("parameters"))
+                    }
+                    "getFilterList" -> {
+                        call("csGetFilterList", ctx,
+                            call.argument<String>("apiName") ?: "")
+                    }
                     "search" -> {
                         call("csSearch", ctx,
                             call.argument<String>("query") ?: "",
                             call.argument<String>("apiName"),
                             call.argument<Int>("page") ?: 1,
-                            call.argument<Map<String, Any?>>("parameters"))
+                            call.argument<Map<String, Any?>>("parameters"),
+                            call.argument<List<Any?>>("filters"))
                     }
                     "getDetail" -> {
                         call("csGetDetail", ctx,
