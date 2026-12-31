@@ -12,9 +12,9 @@ dependencies:
         sdk: flutter
     plugin_platform_interface: ^2.1.8
     http: ^1.6.0
-    isar_community: 3.3.0-dev.3
-    isar_community_flutter_libs: 3.3.0-dev.3
-    d4rt: 0.1.7
+    isar_community: 3.4.1
+    isar_community_flutter_libs: 3.4.1
+    d4rt: ^0.2.6
     get: ^4.7.3
     path_provider: ^2.1.5
     path: ^1.9.1
@@ -47,10 +47,13 @@ dev_dependencies:
     flutter_test:
         sdk: flutter
     flutter_lints: ^6.0.0
-    isar_community_generator: 3.3.0-dev.3
+    isar_community_generator: 3.4.1
     build_runner: ^2.4.11
 
 flutter:
+    assets:
+        - assets/js/nuvio_cryptojs.js
+        - assets/js/lnreader_cheerio.js
     plugin:
         platforms:
             android:
