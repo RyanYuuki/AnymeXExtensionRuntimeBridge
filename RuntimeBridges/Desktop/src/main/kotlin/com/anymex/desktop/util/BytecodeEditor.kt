@@ -162,6 +162,11 @@ object BytecodeEditor {
 
         clearErroneousAbstractFlags(classNodes, jarLabel)
 
+        val interfaceCache = HashMap<String, Boolean>()
+        for (cn in classNodes.values) {
+            fixInterfaceMethodRefs(cn, classNodes, loader, interfaceCache, jarLabel)
+        }
+
         for ((owner, desc) in constructorsNeeded) {
             val target = classNodes[owner]
             if (target == null) {
@@ -209,6 +214,7 @@ object BytecodeEditor {
                 try {
                     val freshNode = ClassNode(Opcodes.ASM9)
                     ClassReader(remapReplaced(bytes)).accept(freshNode, ClassReader.EXPAND_FRAMES)
+                    fixInterfaceMethodRefs(freshNode, classNodes, loader, interfaceCache, jarLabel)
                     recomputeFramesAndVerify(freshNode, loader, jarLabel)
                 } catch (e: Throwable) {
                     Logger.log(
@@ -247,6 +253,57 @@ object BytecodeEditor {
         val bytes: ByteArray,
         val isDirectory: Boolean,
     )
+
+    private fun isOwnerInterface(
+        owner: String,
+        classNodes: Map<String, ClassNode>,
+        loader: ClassLoader,
+        cache: MutableMap<String, Boolean>,
+    ): Boolean {
+        cache[owner]?.let { return it }
+        val localNode = classNodes[owner]
+        if (localNode != null) {
+            val isItf = (localNode.access and Opcodes.ACC_INTERFACE) != 0
+            cache[owner] = isItf
+            return isItf
+        }
+        val isItf = try {
+            Class.forName(owner.replace('/', '.'), false, loader).isInterface
+        } catch (_: Throwable) {
+            false
+        }
+        cache[owner] = isItf
+        return isItf
+    }
+
+    private fun fixInterfaceMethodRefs(
+        cn: ClassNode,
+        classNodes: Map<String, ClassNode>,
+        loader: ClassLoader,
+        cache: MutableMap<String, Boolean>,
+        jarLabel: String,
+    ) {
+        var fixed = 0
+        for (method in cn.methods) {
+            val insns = method.instructions ?: continue
+            for (insn in insns) {
+                if (insn !is MethodInsnNode || insn.itf) continue
+                val needsCheck = insn.opcode == Opcodes.INVOKESTATIC ||
+                    (insn.opcode == Opcodes.INVOKESPECIAL && insn.name != "<init>")
+                if (!needsCheck) continue
+                if (isOwnerInterface(insn.owner, classNodes, loader, cache)) {
+                    insn.itf = true
+                    fixed++
+                }
+            }
+        }
+        if (fixed > 0) {
+            Logger.log(
+                "[$jarLabel] Fixed $fixed non-interface Methodref call(s) targeting interfaces in ${cn.name}",
+                LogLevel.INFO,
+            )
+        }
+    }
 
     private fun readJarEntries(jarFile: Path): List<JarEntryData> {
         val out = ArrayList<JarEntryData>()
