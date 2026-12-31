@@ -1,10 +1,23 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+
+class _CachedStremioResponse {
+  final String body;
+  final DateTime expiresAt;
+
+  _CachedStremioResponse(this.body, this.expiresAt);
+
+  bool get isExpired => DateTime.now().isAfter(expiresAt);
+}
 
 class StremioHttpClient {
   static final http.Client _client = http.Client();
   static final Map<String, Future<String>> _inFlightRequests = {};
+  static final LinkedHashMap<String, _CachedStremioResponse> _responseCache =
+      LinkedHashMap<String, _CachedStremioResponse>();
+  static const int _maxCacheEntries = 150;
 
   static const String defaultUserAgent =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36 Stremio/4.4.168';
@@ -157,11 +170,28 @@ class StremioHttpClient {
     );
   }
 
+  static void clearCache() {
+    _responseCache.clear();
+  }
+
   static Future<String> get(
     String url, {
     Map<String, String>? headers,
     Duration timeout = const Duration(seconds: 15),
+    Duration cacheTtl = const Duration(minutes: 5),
   }) async {
+    if (headers == null || headers.isEmpty) {
+      final cached = _responseCache[url];
+      if (cached != null) {
+        if (!cached.isExpired) {
+          _responseCache.remove(url);
+          _responseCache[url] = cached;
+          return cached.body;
+        }
+        _responseCache.remove(url);
+      }
+    }
+
     if (_inFlightRequests.containsKey(url)) {
       return _inFlightRequests[url]!;
     }
@@ -180,6 +210,15 @@ class StremioHttpClient {
 
       if (response.statusCode >= 200 && response.statusCode < 300) {
         final body = utf8.decode(response.bodyBytes);
+        if ((headers == null || headers.isEmpty) && cacheTtl > Duration.zero) {
+          while (_responseCache.length >= _maxCacheEntries) {
+            _responseCache.remove(_responseCache.keys.first);
+          }
+          _responseCache[url] = _CachedStremioResponse(
+            body,
+            DateTime.now().add(cacheTtl),
+          );
+        }
         completer.complete(body);
         return body;
       } else {

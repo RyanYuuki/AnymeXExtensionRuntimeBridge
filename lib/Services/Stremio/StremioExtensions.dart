@@ -79,7 +79,52 @@ class StremioExtensions extends Extension {
       source,
       manifest,
       allInstalledManifests: () => allInstalledManifests,
+      onReconfigure: (newUrl) => reconfigureAddon(manifest, newUrl),
     );
+  }
+
+  Future<StremioManifest?> reconfigureAddon(
+    StremioManifest oldManifest,
+    String newManifestUrl,
+  ) async {
+    final newManifest = await _fetchAndCacheManifest(newManifestUrl);
+    if (newManifest == null) return null;
+
+    final oldUrl = oldManifest.transportUrl;
+    final rawUrls = getVal<String>(_installedAddonUrlsKey);
+    final urls = <String>[];
+    if (rawUrls != null && rawUrls.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawUrls);
+        if (decoded is List) {
+          urls.addAll(decoded.map((e) => e.toString()));
+        }
+      } catch (_) {}
+    }
+
+    final oldIdx = urls.indexWhere(
+      (u) => u == oldUrl || StremioHttpClient.normalizeManifestUrl(u) == oldUrl,
+    );
+    if (oldIdx != -1) {
+      urls[oldIdx] = newManifest.transportUrl;
+    } else if (!urls.contains(newManifest.transportUrl)) {
+      urls.add(newManifest.transportUrl);
+    }
+    setVal(_installedAddonUrlsKey, jsonEncode(urls));
+
+    final updatedSource = _manifestToSource(newManifest, repoUrl: newManifest.transportUrl);
+    final currentInstalled = List<Source>.from(getInstalledRx(ItemType.anime).value);
+    final srcIdx = currentInstalled.indexWhere(
+      (s) => s.id == oldManifest.id || s.baseUrl == oldUrl,
+    );
+    if (srcIdx != -1) {
+      currentInstalled[srcIdx] = updatedSource;
+    } else {
+      currentInstalled.add(updatedSource);
+    }
+    getInstalledRx(ItemType.anime).value = currentInstalled;
+
+    return newManifest;
   }
 
   @override
@@ -90,35 +135,10 @@ class StremioExtensions extends Extension {
     unawaited(fetchAnimeExtensions());
   }
 
-  List<Repo> _loadRepos(ItemType type) {
-    final encoded = getVal<List<String>>('$id${type.name}Repos');
-    if (encoded != null && encoded.isNotEmpty) {
-      try {
-        final repos = encoded.map((e) => Repo.fromJson(jsonDecode(e))).toList();
-        final userAdded = getVal<bool>(_userAddedRepoKey) ?? false;
-        if (!userAdded) {
-          final defaultUrls = defaultCommunityAddons.toSet();
-          final onlyDefaults = repos.every((r) => defaultUrls.contains(r.url));
-          if (onlyDefaults) {
-            _saveRepos([], type);
-            return [];
-          } else {
-            setVal(_userAddedRepoKey, true);
-            setVal(_defaultsSeededKey, true);
-            return repos;
-          }
-        }
-        return repos;
-      } catch (_) {}
-    }
-    return [];
-  }
+  List<Repo> _loadRepos(ItemType type) => loadRepos(type);
 
   void _saveRepos(List<Repo> repos, ItemType type) {
-    setVal(
-      '$id${type.name}Repos',
-      repos.map((e) => jsonEncode(e.toJson())).toList(),
-    );
+    saveRepos(repos, type);
   }
 
   Future<void> _loadInstalledFromStorage() async {

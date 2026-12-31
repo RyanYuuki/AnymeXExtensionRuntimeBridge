@@ -45,16 +45,30 @@ class StremioManifest {
     if (matchingResources.isEmpty) return false;
 
     for (final res in matchingResources) {
-      final effectiveTypes = res.types ?? types;
-      final typeMatches = effectiveTypes.isEmpty ||
-          effectiveTypes.map((t) => t.toLowerCase()).contains(type.toLowerCase()) ||
-          (type.toLowerCase() == 'tv' && effectiveTypes.contains('series')) ||
-          (type.toLowerCase() == 'series' && effectiveTypes.contains('tv'));
+      final hasResTypes = res.types != null && res.types!.isNotEmpty;
+      final hasManifestTypes = types.isNotEmpty;
+      bool matchesTypeList(List<String> list) {
+        final lower = list.map((t) => t.toLowerCase()).toSet();
+        final t = type.toLowerCase();
+        return lower.contains(t) ||
+            (t == 'tv' && lower.contains('series')) ||
+            (t == 'series' && lower.contains('tv'));
+      }
 
-      final effectivePrefixes = res.idPrefixes ?? idPrefixes;
-      final idMatches = effectivePrefixes == null ||
-          effectivePrefixes.isEmpty ||
-          effectivePrefixes.any((prefix) => id.startsWith(prefix));
+      final typeMatches = (!hasResTypes && !hasManifestTypes) ||
+          (hasResTypes && hasManifestTypes
+              ? matchesTypeList(res.types!) && matchesTypeList(types)
+              : matchesTypeList(hasResTypes ? res.types! : types));
+
+      final hasResPrefixes = res.idPrefixes != null && res.idPrefixes!.isNotEmpty;
+      final hasManifestPrefixes = idPrefixes != null && idPrefixes!.isNotEmpty;
+      bool matchesPrefixList(List<String> list) =>
+          list.any((prefix) => id.startsWith(prefix));
+
+      final idMatches = (!hasResPrefixes && !hasManifestPrefixes) ||
+          (hasResPrefixes && hasManifestPrefixes
+              ? matchesPrefixList(res.idPrefixes!) && matchesPrefixList(idPrefixes!)
+              : matchesPrefixList(hasResPrefixes ? res.idPrefixes! : idPrefixes!));
 
       if (typeMatches && idMatches) {
         return true;
@@ -79,8 +93,8 @@ class StremioManifest {
         final map = Map<String, dynamic>.from(item);
         return StremioManifestResource(
           name: map['name']?.toString() ?? '',
-          types: (map['types'] as List?)?.map((e) => e.toString()).toList() ?? defaultTypes,
-          idPrefixes: (map['idPrefixes'] as List?)?.map((e) => e.toString()).toList() ?? defaultPrefixes,
+          types: (map['types'] as List?)?.map((e) => e.toString()).toList(),
+          idPrefixes: (map['idPrefixes'] as List?)?.map((e) => e.toString()).toList(),
         );
       }
       return StremioManifestResource(name: item.toString());
@@ -179,6 +193,13 @@ class StremioManifestCatalog {
   bool get requiresSearch => extra.any((e) => e.name == 'search' && e.isRequired);
   bool get supportsSkip => extra.any((e) => e.name == 'skip');
   bool get supportsGenre => extra.any((e) => e.name == 'genre');
+  List<StremioExtraProp> get requiredExtras => extra.where((e) => e.isRequired).toList();
+  StremioExtraProp? extraFor(String name) {
+    for (final e in extra) {
+      if (e.name == name) return e;
+    }
+    return null;
+  }
 
   factory StremioManifestCatalog.fromJson(Map<String, dynamic> json) {
     final extraList = <StremioExtraProp>[];

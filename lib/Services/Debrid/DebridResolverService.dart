@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../../Logger.dart';
+import '../../Network/SharedHttpClient.dart';
 import '../../Settings/KvStore.dart';
 
 enum DebridProviderType {
@@ -26,7 +27,74 @@ class DebridResolvedLink {
 }
 
 class DebridResolverService {
-  static final http.Client _client = http.Client();
+  static http.Client get _client => SharedHttpClient.client;
+  static final Map<String, ({bool cached, DateTime expiresAt})> _availabilityCache = {};
+  static final Map<String, ({DebridResolvedLink link, DateTime expiresAt})> _resolvedLinkCache = {};
+  static const int _maxCacheEntries = 200;
+  static const Set<String> _videoExtensions = {
+    '.mkv',
+    '.mp4',
+    '.avi',
+    '.mov',
+    '.webm',
+    '.m4v',
+    '.ts',
+  };
+
+  static bool _isVideoFile(String name) {
+    final lower = name.toLowerCase();
+    return _videoExtensions.any((ext) => lower.endsWith(ext));
+  }
+
+  static bool _isSampleFile(String name) {
+    final lower = name.toLowerCase();
+    return lower.contains('sample') || lower.contains('trailer');
+  }
+
+  static bool _matchesEpisode(String name, int? season, int? episode) {
+    if (episode == null) return false;
+    final epPad = episode.toString().padLeft(2, '0');
+    final lower = name.toLowerCase();
+    if (season != null) {
+      final sPad = season.toString().padLeft(2, '0');
+      if (RegExp('s0*${season}e0*$episode\\b', caseSensitive: false).hasMatch(lower) ||
+          RegExp('\\b${season}x0*$episode\\b', caseSensitive: false).hasMatch(lower) ||
+          lower.contains('s${sPad}e$epPad')) {
+        return true;
+      }
+    }
+    return RegExp('(?:^|[^0-9])e(?:p)?0*$episode(?:[^0-9]|\$)', caseSensitive: false)
+        .hasMatch(lower);
+  }
+
+  static dynamic _selectBestVideoFile(
+    List<dynamic> files, {
+    int? fileIndex,
+    int? season,
+    int? episode,
+    required String Function(dynamic) nameOf,
+    required int Function(dynamic) sizeOf,
+  }) {
+    if (files.isEmpty) return null;
+    if (fileIndex != null && fileIndex >= 0 && fileIndex < files.length) {
+      return files[fileIndex];
+    }
+    var candidates = files.where((f) => _isVideoFile(nameOf(f))).toList();
+    if (candidates.isEmpty) candidates = List<dynamic>.from(files);
+
+    final nonSample = candidates.where((f) => !_isSampleFile(nameOf(f))).toList();
+    if (nonSample.isNotEmpty) candidates = nonSample;
+
+    if (episode != null) {
+      final epMatches = candidates
+          .where((f) => _matchesEpisode(nameOf(f), season, episode))
+          .toList();
+      if (epMatches.isNotEmpty) candidates = epMatches;
+    }
+
+    candidates.sort((a, b) => sizeOf(b).compareTo(sizeOf(a)));
+    return candidates.first;
+  }
 
   static const String keyActiveProvider = 'debrid_active_provider';
   static const String keyRealDebridToken = 'debrid_realdebrid_key';
@@ -121,6 +189,13 @@ class DebridResolverService {
     if (apiKey == null || apiKey.isEmpty) return false;
 
     final hash = infoHash.trim().toLowerCase();
+    final cacheKey = '${targetProvider.name}:$hash';
+    final cachedEntry = _availabilityCache[cacheKey];
+    if (cachedEntry != null && DateTime.now().isBefore(cachedEntry.expiresAt)) {
+      return cachedEntry.cached;
+    }
+
+    bool result = false;
     try {
       switch (targetProvider) {
         case DebridProviderType.realDebrid:
@@ -133,11 +208,11 @@ class DebridResolverService {
             if (data is Map && data.containsKey(hash)) {
               final val = data[hash];
               if (val is Map && val.containsKey('rd') && (val['rd'] as List).isNotEmpty) {
-                return true;
+                result = true;
               }
             }
           }
-          return false;
+          break;
 
         case DebridProviderType.torBox:
           final response = await _client.post(
@@ -153,10 +228,10 @@ class DebridResolverService {
           if (response.statusCode == 200) {
             final data = jsonDecode(response.body);
             if (data is Map && data['success'] == true && data['data'] is Map) {
-              return (data['data'] as Map).containsKey(hash);
+              result = (data['data'] as Map).containsKey(hash);
             }
           }
-          return false;
+          break;
 
         case DebridProviderType.premiumize:
           final response = await _client.post(
@@ -168,10 +243,10 @@ class DebridResolverService {
             final data = jsonDecode(response.body);
             if (data is Map && data['status'] == 'success' && data['response'] is List) {
               final list = data['response'] as List;
-              return list.isNotEmpty && list.first == true;
+              result = list.isNotEmpty && list.first == true;
             }
           }
-          return false;
+          break;
 
         case DebridProviderType.allDebrid:
           final response = await _client.get(
@@ -182,12 +257,20 @@ class DebridResolverService {
             if (data is Map && data['status'] == 'success' && data['data'] is Map) {
               final magnets = data['data']['magnets'];
               if (magnets is List && magnets.isNotEmpty) {
-                return magnets.first['instant'] == true;
+                result = magnets.first['instant'] == true;
               }
             }
           }
-          return false;
+          break;
       }
+      if (_availabilityCache.length >= _maxCacheEntries) {
+        _availabilityCache.remove(_availabilityCache.keys.first);
+      }
+      _availabilityCache[cacheKey] = (
+        cached: result,
+        expiresAt: DateTime.now().add(const Duration(minutes: 10)),
+      );
+      return result;
     } catch (e) {
       Logger.log('isHashCached failed for $hash: $e');
       return false;
@@ -207,22 +290,44 @@ class DebridResolverService {
     final apiKey = getApiKey(targetProvider);
     if (apiKey == null || apiKey.isEmpty) return null;
 
+    final hash = infoHash.trim().toLowerCase();
+    final linkCacheKey = '${targetProvider.name}:$hash:${fileIndex ?? ''}:${season ?? ''}:${episode ?? ''}';
+    final cachedLink = _resolvedLinkCache[linkCacheKey];
+    if (cachedLink != null && DateTime.now().isBefore(cachedLink.expiresAt)) {
+      return cachedLink.link;
+    }
+
     final magnet = buildMagnet(infoHash, trackers: trackers, name: name);
 
     try {
+      DebridResolvedLink? resolved;
       switch (targetProvider) {
         case DebridProviderType.realDebrid:
-          return await _resolveRealDebrid(apiKey, magnet, fileIndex, season, episode);
+          resolved = await _resolveRealDebrid(apiKey, magnet, fileIndex, season, episode);
+          break;
 
         case DebridProviderType.torBox:
-          return await _resolveTorBox(apiKey, magnet, fileIndex, season, episode);
+          resolved = await _resolveTorBox(apiKey, magnet, fileIndex, season, episode);
+          break;
 
         case DebridProviderType.premiumize:
-          return await _resolvePremiumize(apiKey, magnet, fileIndex, season, episode);
+          resolved = await _resolvePremiumize(apiKey, magnet, fileIndex, season, episode);
+          break;
 
         case DebridProviderType.allDebrid:
-          return await _resolveAllDebrid(apiKey, magnet);
+          resolved = await _resolveAllDebrid(apiKey, magnet);
+          break;
       }
+      if (resolved != null) {
+        if (_resolvedLinkCache.length >= _maxCacheEntries) {
+          _resolvedLinkCache.remove(_resolvedLinkCache.keys.first);
+        }
+        _resolvedLinkCache[linkCacheKey] = (
+          link: resolved,
+          expiresAt: DateTime.now().add(const Duration(minutes: 30)),
+        );
+      }
+      return resolved;
     } catch (e) {
       Logger.log('resolveTorrent failed with provider $targetProvider: $e');
       return null;
@@ -258,10 +363,15 @@ class DebridResolverService {
       final infoData = jsonDecode(infoRes.body);
 
       final files = (infoData['files'] as List? ?? []);
-      String selectedFileId = 'all';
-      if (fileIndex != null && fileIndex >= 0 && fileIndex < files.length) {
-        selectedFileId = files[fileIndex]['id']?.toString() ?? 'all';
-      }
+      final bestFile = _selectBestVideoFile(
+        files,
+        fileIndex: fileIndex,
+        season: season,
+        episode: episode,
+        nameOf: (f) => (f is Map ? f['path']?.toString() : null) ?? '',
+        sizeOf: (f) => (f is Map && f['bytes'] is num) ? (f['bytes'] as num).toInt() : 0,
+      );
+      final selectedFileId = (bestFile is Map ? bestFile['id']?.toString() : null) ?? 'all';
 
       await _client.post(
         Uri.parse('https://api.real-debrid.com/rest/1.0/torrents/selectFiles/$torrentId'),
@@ -347,13 +457,15 @@ class DebridResolverService {
     final files = listData['data']?['files'] as List? ?? [];
     if (files.isEmpty) return null;
 
-    dynamic selectedFile = files.first;
-    if (fileIndex != null && fileIndex >= 0 && fileIndex < files.length) {
-      selectedFile = files[fileIndex];
-    } else {
-      files.sort((a, b) => ((b['size'] ?? 0) as num).compareTo((a['size'] ?? 0) as num));
-      selectedFile = files.first;
-    }
+    final selectedFile = _selectBestVideoFile(
+      files,
+      fileIndex: fileIndex,
+      season: season,
+      episode: episode,
+      nameOf: (f) => (f is Map ? f['name']?.toString() : null) ?? '',
+      sizeOf: (f) => (f is Map && f['size'] is num) ? (f['size'] as num).toInt() : 0,
+    );
+    if (selectedFile == null) return null;
 
     final fileId = selectedFile['id'];
     final dlRes = await _client.get(
@@ -392,13 +504,15 @@ class DebridResolverService {
     final content = data['content'] as List? ?? [];
     if (content.isEmpty) return null;
 
-    dynamic target = content.first;
-    if (fileIndex != null && fileIndex >= 0 && fileIndex < content.length) {
-      target = content[fileIndex];
-    } else {
-      content.sort((a, b) => ((b['size'] ?? 0) as num).compareTo((a['size'] ?? 0) as num));
-      target = content.first;
-    }
+    final target = _selectBestVideoFile(
+      content,
+      fileIndex: fileIndex,
+      season: season,
+      episode: episode,
+      nameOf: (f) => (f is Map ? f['path']?.toString() : null) ?? '',
+      sizeOf: (f) => (f is Map && f['size'] is num) ? (f['size'] as num).toInt() : 0,
+    );
+    if (target == null) return null;
 
     final link = target['link']?.toString() ?? target['stream_link']?.toString();
     if (link == null) return null;

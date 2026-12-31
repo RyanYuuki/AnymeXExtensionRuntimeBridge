@@ -49,13 +49,18 @@ class StreamItem {
 
     final sources = (json['sources'] as List?)?.map((e) => e.toString()).toList() ?? [];
 
+    final rawHash = json['infoHash']?.toString().trim();
+    final normalizedHash = rawHash != null && rawHash.isNotEmpty
+        ? rawHash.toLowerCase()
+        : null;
+
     return StreamItem(
       name: json['name']?.toString(),
       title: json['title']?.toString(),
       description: json['description']?.toString() ?? json['title']?.toString(),
       url: json['url']?.toString(),
       ytId: json['ytId']?.toString().trim(),
-      infoHash: json['infoHash']?.toString().toLowerCase(),
+      infoHash: normalizedHash,
       fileIdx: int.tryParse(json['fileIdx']?.toString() ?? ''),
       externalUrl: json['externalUrl']?.toString(),
       sources: sources,
@@ -104,6 +109,14 @@ class StreamItem {
         'fileIdx': fileIdx,
         'sources': sources,
         'bingeGroup': behaviorHints?.bingeGroup,
+        'notWebReady': behaviorHints?.notWebReady ?? false,
+        if (behaviorHints != null && behaviorHints!.countryWhitelist.isNotEmpty)
+          'countryWhitelist': behaviorHints!.countryWhitelist,
+        if (externalUrl != null && externalUrl!.isNotEmpty)
+          'externalUrl': externalUrl,
+        if (url == null && infoHash == null && externalUrl != null && externalUrl!.isNotEmpty)
+          'isExternal': true,
+        if (ytId != null && ytId!.isNotEmpty) 'ytId': ytId,
         'filename': behaviorHints?.filename,
         'videoHash': behaviorHints?.videoHash,
         'videoSize': behaviorHints?.videoSize,
@@ -212,20 +225,33 @@ class StreamSubtitle {
   final String url;
   final String lang;
   final String? label;
+  final String? format;
 
   StreamSubtitle({
     this.id,
     required this.url,
     required this.lang,
     this.label,
+    this.format,
   });
 
+  static String? _inferFormat(String url, String? explicit) {
+    if (explicit != null && explicit.isNotEmpty) return explicit.toLowerCase();
+    final lower = url.toLowerCase().split('?').first;
+    if (lower.endsWith('.vtt')) return 'vtt';
+    if (lower.endsWith('.srt')) return 'srt';
+    if (lower.endsWith('.ass') || lower.endsWith('.ssa')) return 'ass';
+    return null;
+  }
+
   factory StreamSubtitle.fromJson(Map<String, dynamic> json) {
+    final url = json['url']?.toString() ?? '';
     return StreamSubtitle(
       id: json['id']?.toString(),
-      url: json['url']?.toString() ?? '',
+      url: url,
       lang: json['lang']?.toString() ?? json['language']?.toString() ?? 'unknown',
       label: json['label']?.toString() ?? json['name']?.toString(),
+      format: _inferFormat(url, json['format']?.toString()),
     );
   }
 
@@ -241,5 +267,6 @@ class StreamSubtitle {
         'url': url,
         'lang': lang,
         if (label != null) 'label': label,
+        if (format != null) 'format': format,
       };
 }

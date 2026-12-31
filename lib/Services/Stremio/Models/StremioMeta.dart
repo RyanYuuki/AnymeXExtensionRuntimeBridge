@@ -1,3 +1,4 @@
+import 'dart:convert';
 import '../../../Models/XEpisode.dart';
 import '../../../Models/XMedia.dart';
 import 'StremioStream.dart';
@@ -87,11 +88,15 @@ class StremioMetaDetail extends StremioMetaPreview {
   final String? language;
   final String? website;
   final String? awards;
+  final String? defaultVideoId;
   final List<String> cast;
   final List<String> director;
   final List<String> writer;
   final List<StremioMetaTrailer> trailers;
   final List<StremioMetaVideo> videos;
+
+  bool get isChannelType =>
+      type.toLowerCase() == 'tv' || type.toLowerCase() == 'channel';
 
   StremioMetaDetail({
     required super.id,
@@ -113,6 +118,7 @@ class StremioMetaDetail extends StremioMetaPreview {
     this.language,
     this.website,
     this.awards,
+    this.defaultVideoId,
     this.cast = const [],
     this.director = const [],
     this.writer = const [],
@@ -175,6 +181,10 @@ class StremioMetaDetail extends StremioMetaPreview {
       language: meta['language']?.toString(),
       website: meta['website']?.toString(),
       awards: meta['awards']?.toString(),
+      defaultVideoId: meta['defaultVideoId']?.toString() ??
+          (meta['behaviorHints'] is Map
+              ? meta['behaviorHints']['defaultVideoId']?.toString()
+              : null),
       cast: parseStringListOrCsv(meta['cast']),
       director: parseStringListOrCsv(meta['director']),
       writer: parseStringListOrCsv(meta['writer']),
@@ -192,14 +202,20 @@ class StremioMetaDetail extends StremioMetaPreview {
         episodeList.add(v.toXEpisode());
       }
     } else {
+      final fallbackVideoId = (defaultVideoId != null && defaultVideoId!.isNotEmpty)
+          ? defaultVideoId!
+          : id;
       episodeList.add(
         XEpisode(
-          url: id,
-          name: name,
+          url: fallbackVideoId,
+          name: isChannelType ? '$name (Live)' : name,
           episodeNumber: '1',
           thumbnail: poster ?? background,
           description: description,
-          sortMap: {'season': '1'},
+          sortMap: {
+            'season': '1',
+            if (isChannelType) 'isLive': 'true',
+          },
         ),
       );
     }
@@ -273,6 +289,8 @@ class StremioMetaVideo {
       dateUpload: released ?? '',
       sortMap: {
         'season': seasonStr,
+        if (streams.isNotEmpty)
+          'inlineStreams': jsonEncode(streams.map((s) => s.toJson()).toList()),
       },
     );
   }

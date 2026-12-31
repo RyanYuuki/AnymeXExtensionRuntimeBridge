@@ -7,6 +7,57 @@ import 'Models/StremioStream.dart';
 import 'StremioHttpClient.dart';
 
 class StremioSubtitleResolver {
+  static const Map<String, String> _isoLangMap = {
+    'en': 'English',
+    'eng': 'English',
+    'es': 'Spanish',
+    'spa': 'Spanish',
+    'fr': 'French',
+    'fre': 'French',
+    'fra': 'French',
+    'de': 'German',
+    'ger': 'German',
+    'deu': 'German',
+    'it': 'Italian',
+    'ita': 'Italian',
+    'pt': 'Portuguese',
+    'por': 'Portuguese',
+    'pob': 'Portuguese (BR)',
+    'ja': 'Japanese',
+    'jpn': 'Japanese',
+    'ko': 'Korean',
+    'kor': 'Korean',
+    'zh': 'Chinese',
+    'chi': 'Chinese',
+    'zho': 'Chinese',
+    'ar': 'Arabic',
+    'ara': 'Arabic',
+    'ru': 'Russian',
+    'rus': 'Russian',
+    'hi': 'Hindi',
+    'hin': 'Hindi',
+    'id': 'Indonesian',
+    'ind': 'Indonesian',
+    'tr': 'Turkish',
+    'tur': 'Turkish',
+    'pl': 'Polish',
+    'pol': 'Polish',
+    'nl': 'Dutch',
+    'dut': 'Dutch',
+    'nld': 'Dutch',
+    'vi': 'Vietnamese',
+    'vie': 'Vietnamese',
+    'th': 'Thai',
+    'tha': 'Thai',
+  };
+
+  static String normalizeLanguage(String raw) {
+    final clean = raw.trim();
+    if (clean.isEmpty) return 'Unknown';
+    final lower = clean.toLowerCase();
+    return _isoLangMap[lower] ?? clean;
+  }
+
   static Future<List<Track>> resolveSubtitles({
     required List<StremioManifest> installedAddons,
     required String type,
@@ -48,12 +99,15 @@ class StremioSubtitleResolver {
               .whereType<Map>()
               .map((m) => StreamSubtitle.fromJson(Map<String, dynamic>.from(m)))
               .where((s) => s.url.isNotEmpty)
-              .map((s) => Track(
-                    file: s.url,
-                    label: s.label != null && s.label!.isNotEmpty
-                        ? '${s.label} (${addon.name})'
-                        : '${s.lang} (${addon.name})',
-                  ))
+              .map((s) {
+                final displayLang = (s.label != null && s.label!.isNotEmpty)
+                    ? s.label!
+                    : normalizeLanguage(s.lang);
+                return Track(
+                  file: s.url,
+                  label: '$displayLang (${addon.name})',
+                );
+              })
               .toList();
           return list;
         }
@@ -64,7 +118,15 @@ class StremioSubtitleResolver {
     });
 
     final results = await Future.wait(futures);
-    return results.expand((list) => list).toList();
+    final seenUrls = <String>{};
+    final deduped = <Track>[];
+    for (final track in results.expand((list) => list)) {
+      final file = track.file;
+      if (file != null && file.isNotEmpty && seenUrls.add(file)) {
+        deduped.add(track);
+      }
+    }
+    return deduped;
   }
 
   static String? _filenameFromUrl(String? url) {
