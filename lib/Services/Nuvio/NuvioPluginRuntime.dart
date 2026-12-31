@@ -10,6 +10,28 @@ import 'NuvioJsPolyfills.dart';
 
 class NuvioPluginRuntime {
   static bool _searchPaused = false;
+  static const int _maxConcurrent = 4;
+  static int _activeRuns = 0;
+  static final List<Completer<void>> _waiters = [];
+
+  static Future<void> _acquireSlot() async {
+    if (_activeRuns < _maxConcurrent) {
+      _activeRuns++;
+      return;
+    }
+    final completer = Completer<void>();
+    _waiters.add(completer);
+    await completer.future;
+  }
+
+  static void _releaseSlot() {
+    if (_waiters.isNotEmpty) {
+      final next = _waiters.removeAt(0);
+      next.complete();
+    } else if (_activeRuns > 0) {
+      _activeRuns--;
+    }
+  }
 
   static void setSearchPaused(bool paused) {
     _searchPaused = paused;
@@ -80,7 +102,20 @@ class NuvioPluginRuntime {
         resultCompleter.complete(res);
       }
     }]);
-    setToGlobal.invoke(['__native_fetch', (dynamic url, dynamic method, dynamic headers, dynamic kind, dynamic val, dynamic red) => FetchBridge.executeFetch(url?.toString() ?? '', method?.toString() ?? 'GET', headers?.toString() ?? '{}', kind?.toString() ?? 'NONE', val?.toString() ?? '', red == true)]);
+    setToGlobal.invoke([
+      '__native_fetch',
+      (dynamic url, dynamic method, dynamic headers, dynamic kind, dynamic val,
+              dynamic red, [dynamic redMode]) =>
+          FetchBridge.executeFetch(
+            url?.toString() ?? '',
+            method?.toString() ?? 'GET',
+            headers?.toString() ?? '{}',
+            kind?.toString() ?? 'NONE',
+            val?.toString() ?? '',
+            red == true,
+            redirectMode: redMode?.toString() ?? 'follow',
+          )
+    ]);
     setToGlobal.invoke(['__cheerio_load', (dynamic html) => domBridge.load(html?.toString() ?? '')]);
     setToGlobal.invoke(['__cheerio_select', (dynamic docId, dynamic sel) => domBridge.select(docId?.toString() ?? '', sel?.toString() ?? '')]);
     setToGlobal.invoke(['__cheerio_find', (dynamic docId, dynamic parentId, dynamic sel) => domBridge.find(docId?.toString() ?? '', parentId?.toString() ?? '', sel?.toString() ?? '')]);
@@ -110,6 +145,7 @@ class NuvioPluginRuntime {
     int? season,
     int? episode,
     required String scraperId,
+    List<String> declaredTypes = const [],
     Map<String, dynamic>? scraperSettings,
     String tmdbApiKey = '',
     Duration timeout = const Duration(seconds: 45),
@@ -118,16 +154,203 @@ class NuvioPluginRuntime {
       return [];
     }
 
+    await _acquireSlot();
+    try {
+      await NuvioJsPolyfills.ensureAssetsLoaded();
+      final runtime = getJavascriptRuntime();
+      final domBridge = DomBridge();
+      final resultCompleter = Completer<dynamic>();
+
+      final effectiveMediaType = (mediaType == 'tv' &&
+              season != null &&
+              episode != null &&
+              declaredTypes.any((v) => v.toLowerCase() == 'series'))
+          ? 'series'
+          : mediaType;
+
+      final callArgsJson = jsonEncode({
+        'tmdbId': tmdbId,
+        'mediaType': effectiveMediaType,
+        'season': season,
+        'episode': episode,
+      });
+
+      try {
+        _setupBridges(
+          runtime: runtime,
+          domBridge: domBridge,
+          resultCompleter: resultCompleter,
+          scraperId: scraperId,
+          scraperSettings: scraperSettings,
+          tmdbApiKey: tmdbApiKey,
+          callArgsJson: callArgsJson,
+        );
+
+        runtime.onMessage('nuvio_console_log', (dynamic args) {
+          final text = (args is Map && args['msg'] != null) ? args['msg'].toString() : args.toString();
+          Logger.log('[Nuvio JS Log] $text');
+          return null;
+        });
+
+        runtime.onMessage('nuvio_console_error', (dynamic args) {
+          final text = (args is Map && args['msg'] != null) ? args['msg'].toString() : args.toString();
+          Logger.log('[Nuvio JS Error] $text');
+          return null;
+        });
+
+        runtime.onMessage('nuvio_console_warn', (dynamic args) {
+          final text = (args is Map && args['msg'] != null) ? args['msg'].toString() : args.toString();
+          Logger.log('[Nuvio JS Warn] $text');
+          return null;
+        });
+
+        if (code.contains("return { date: targetDate, title: targetTitle, dayIndex: dayIndex };")) {
+          code = code.replaceAll(
+            "return { date: targetDate, title: targetTitle, dayIndex: dayIndex };",
+            "return { date: targetDate, title: targetTitle, showTitle: meta.name, dayIndex: dayIndex };",
+          );
+          code = code.replaceAll(
+            "if (info.date) return { imdbId: id, releaseDate: info.date, episodeTitle: info.title, dayIndex: info.dayIndex, episode: episode };",
+            "if (info.date) return { imdbId: id, releaseDate: info.date, title: info.showTitle || info.title, episodeTitle: info.title, dayIndex: info.dayIndex, episode: episode };",
+          );
+        }
+
+        final hostPreamble = '''
+async function __plugin_sleep(ms) { await new Promise(r => setTimeout(r, ms)); }
+''';
+
+        final fullScript = '''
+$hostPreamble
+${NuvioJsPolyfills.staticPolyfillCode}
+${NuvioJsPolyfills.bundledLibrariesCode}
+var module = { exports: {} };
+var exports = module.exports;
+(function(module, exports) {
+$code
+})(module, exports);
+${NuvioJsPolyfills.staticCallCode}
+''';
+
+        runtime.evaluate(fullScript);
+
+        final jobTimer = Timer.periodic(const Duration(milliseconds: 10), (_) {
+          try {
+            runtime.executePendingJob();
+          } catch (_) {}
+        });
+
+        dynamic rawResult;
+        try {
+          rawResult = await resultCompleter.future.timeout(
+            timeout,
+            onTimeout: () => jsonEncode({'ok': false, 'error': 'Execution timed out'}),
+          );
+        } finally {
+          jobTimer.cancel();
+        }
+        dynamic decoded;
+        if (rawResult is String) {
+          try {
+            decoded = jsonDecode(rawResult);
+          } catch (_) {
+            decoded = [];
+          }
+        } else {
+          decoded = rawResult;
+        }
+
+        if (decoded is Map && decoded.containsKey('ok')) {
+          if (decoded['ok'] != true) {
+            Logger.log('Nuvio scraper ($scraperId) error: ${decoded['error']}');
+            return [];
+          }
+          decoded = decoded['data'];
+        }
+
+        if (decoded is List) {
+          return decoded
+              .whereType<Map>()
+              .map((m) => PluginRuntimeResult.fromJson(Map<String, dynamic>.from(m)))
+              .where((r) => r.url.isNotEmpty || (r.infoHash != null && r.infoHash!.isNotEmpty))
+              .toList();
+        }
+      } catch (e) {
+        Logger.log('Error executing Nuvio scraper ($scraperId): $e');
+      } finally {
+        domBridge.clear();
+        try {
+          runtime.localContext.clear();
+        } catch (_) {}
+        try {
+          runtime.evaluate('''
+            if (typeof FLUTTER_NATIVEJS_PENDING_PROMISES !== 'undefined') {
+              FLUTTER_NATIVEJS_PENDING_PROMISES = {};
+            }
+            delete globalThis.FLUTTER_NATIVEJS_PENDING_PROMISES;
+            delete globalThis.FLUTTER_NATIVEJS_REGISTER_PROMISE;
+            delete globalThis.FLUTTER_NATIVEJS_CLEAN_PROMISE;
+            delete globalThis.FLUTTER_NATIVEJS_IS_PENDING_PROMISE;
+            delete globalThis.FLUTTER_NATIVEJS_IS_FULLFILLED_PROMISE;
+            delete globalThis.FLUTTER_NATIVEJS_IS_REJECTED_PROMISE;
+            delete globalThis.FLUTTER_NATIVEJS_MakeQuerablePromise;
+            delete globalThis.__get_scraper_id;
+            delete globalThis.__get_scraper_settings;
+            delete globalThis.__get_tmdb_api_key;
+            delete globalThis.__get_call_args;
+            delete globalThis.__capture_result;
+            delete globalThis.__native_fetch;
+            delete globalThis.__cheerio_load;
+            delete globalThis.__cheerio_select;
+            delete globalThis.__cheerio_find;
+            delete globalThis.__cheerio_text;
+            delete globalThis.__cheerio_inner_html;
+            delete globalThis.__cheerio_html;
+            delete globalThis.__cheerio_attr;
+            delete globalThis.__cheerio_next;
+            delete globalThis.__cheerio_prev;
+            delete globalThis.__crypto_digest_hex_raw;
+            delete globalThis.__crypto_hmac_hex_raw;
+            delete globalThis.__crypto_pbkdf2_hex;
+            delete globalThis.__crypto_aes_encrypt_hex;
+            delete globalThis.__crypto_aes_decrypt_hex;
+            delete globalThis.__crypto_get_random_values_hex;
+            delete globalThis.__crypto_utf8_to_hex;
+            delete globalThis.__crypto_hex_to_utf8;
+            delete globalThis.__parse_url;
+          ''');
+        } catch (_) {}
+        try {
+          runZoned(
+            () {
+              runtime.dispose();
+            },
+            zoneSpecification: ZoneSpecification(
+              print: (self, parent, zone, line) {
+                if (line.contains('reference leak') || line.contains('JSError') || line.contains('QuickJsRuntime2') || line.contains('_JSFunction') || line.contains('FLUTTER_NATIVEJS')) {
+                  return;
+                }
+                parent.print(zone, line);
+              },
+            ),
+          );
+        } catch (_) {}
+      }
+      return [];
+    } finally {
+      _releaseSlot();
+    }
+  }
+
+  static Future<List<PluginSettingField>> getPluginSettingsLayout({
+    required String code,
+    required String scraperId,
+    Map<String, dynamic>? scraperSettings,
+    Duration timeout = const Duration(seconds: 15),
+  }) async {
+    await NuvioJsPolyfills.ensureAssetsLoaded();
     final runtime = getJavascriptRuntime();
     final domBridge = DomBridge();
     final resultCompleter = Completer<dynamic>();
-
-    final callArgsJson = jsonEncode({
-      'tmdbId': tmdbId,
-      'mediaType': mediaType,
-      'season': season,
-      'episode': episode,
-    });
 
     try {
       _setupBridges(
@@ -136,180 +359,23 @@ class NuvioPluginRuntime {
         resultCompleter: resultCompleter,
         scraperId: scraperId,
         scraperSettings: scraperSettings,
-        tmdbApiKey: tmdbApiKey,
-        callArgsJson: callArgsJson,
+        tmdbApiKey: '',
+        callArgsJson: '{}',
       );
-
-      runtime.onMessage('nuvio_console_log', (dynamic args) {
-        final text = (args is Map && args['msg'] != null) ? args['msg'].toString() : args.toString();
-        Logger.log('[Nuvio JS Log] $text');
-        return null;
-      });
-
-      runtime.onMessage('nuvio_console_error', (dynamic args) {
-        final text = (args is Map && args['msg'] != null) ? args['msg'].toString() : args.toString();
-        Logger.log('[Nuvio JS Error] $text');
-        return null;
-      });
-
-      runtime.onMessage('nuvio_console_warn', (dynamic args) {
-        final text = (args is Map && args['msg'] != null) ? args['msg'].toString() : args.toString();
-        Logger.log('[Nuvio JS Warn] $text');
-        return null;
-      });
-
-      if (code.contains("return { date: targetDate, title: targetTitle, dayIndex: dayIndex };")) {
-        code = code.replaceAll(
-          "return { date: targetDate, title: targetTitle, dayIndex: dayIndex };",
-          "return { date: targetDate, title: targetTitle, showTitle: meta.name, dayIndex: dayIndex };",
-        );
-        code = code.replaceAll(
-          "if (info.date) return { imdbId: id, releaseDate: info.date, episodeTitle: info.title, dayIndex: info.dayIndex, episode: episode };",
-          "if (info.date) return { imdbId: id, releaseDate: info.date, title: info.showTitle || info.title, episodeTitle: info.title, dayIndex: info.dayIndex, episode: episode };",
-        );
-      }
-
-      final hostPreamble = '''
-async function __plugin_sleep(ms) { await new Promise(r => setTimeout(r, ms)); }
-''';
-
-      final fullScript = '''
-$hostPreamble
-${NuvioJsPolyfills.staticPolyfillCode}
-var module = { exports: {} };
-var exports = module.exports;
-(function() {
-$code
-})();
-${NuvioJsPolyfills.staticCallCode}
-''';
-
-      runtime.evaluate(fullScript);
-
-      final jobTimer = Timer.periodic(const Duration(milliseconds: 10), (_) {
-        try {
-          runtime.executePendingJob();
-        } catch (_) {}
-      });
-
-      dynamic rawResult;
-      try {
-        rawResult = await resultCompleter.future.timeout(timeout, onTimeout: () => []);
-      } finally {
-        jobTimer.cancel();
-      }
-      dynamic decoded;
-      if (rawResult is String) {
-        try {
-          decoded = jsonDecode(rawResult);
-        } catch (_) {
-          decoded = [];
-        }
-      } else {
-        decoded = rawResult;
-      }
-
-      if (decoded is List) {
-        return decoded
-            .whereType<Map>()
-            .map((m) => PluginRuntimeResult.fromJson(Map<String, dynamic>.from(m)))
-            .where((r) => r.url.isNotEmpty || (r.infoHash != null && r.infoHash!.isNotEmpty))
-            .toList();
-      }
-    } catch (e) {
-      Logger.log('Error executing Nuvio scraper ($scraperId): $e');
-    } finally {
-      domBridge.clear();
-      try {
-        runtime.localContext.clear();
-      } catch (_) {}
-      try {
-        runtime.evaluate('''
-          if (typeof FLUTTER_NATIVEJS_PENDING_PROMISES !== 'undefined') {
-            FLUTTER_NATIVEJS_PENDING_PROMISES = {};
-          }
-          delete globalThis.FLUTTER_NATIVEJS_PENDING_PROMISES;
-          delete globalThis.FLUTTER_NATIVEJS_REGISTER_PROMISE;
-          delete globalThis.FLUTTER_NATIVEJS_CLEAN_PROMISE;
-          delete globalThis.FLUTTER_NATIVEJS_IS_PENDING_PROMISE;
-          delete globalThis.FLUTTER_NATIVEJS_IS_FULLFILLED_PROMISE;
-          delete globalThis.FLUTTER_NATIVEJS_IS_REJECTED_PROMISE;
-          delete globalThis.FLUTTER_NATIVEJS_MakeQuerablePromise;
-          delete globalThis.__get_scraper_id;
-          delete globalThis.__get_scraper_settings;
-          delete globalThis.__get_tmdb_api_key;
-          delete globalThis.__get_call_args;
-          delete globalThis.__capture_result;
-          delete globalThis.__native_fetch;
-          delete globalThis.__cheerio_load;
-          delete globalThis.__cheerio_select;
-          delete globalThis.__cheerio_find;
-          delete globalThis.__cheerio_text;
-          delete globalThis.__cheerio_inner_html;
-          delete globalThis.__cheerio_html;
-          delete globalThis.__cheerio_attr;
-          delete globalThis.__cheerio_next;
-          delete globalThis.__cheerio_prev;
-          delete globalThis.__crypto_digest_hex_raw;
-          delete globalThis.__crypto_hmac_hex_raw;
-          delete globalThis.__crypto_pbkdf2_hex;
-          delete globalThis.__crypto_aes_encrypt_hex;
-          delete globalThis.__crypto_aes_decrypt_hex;
-          delete globalThis.__crypto_get_random_values_hex;
-          delete globalThis.__crypto_utf8_to_hex;
-          delete globalThis.__crypto_hex_to_utf8;
-          delete globalThis.__parse_url;
-        ''');
-      } catch (_) {}
-      try {
-        runZoned(
-          () {
-            runtime.dispose();
-          },
-          zoneSpecification: ZoneSpecification(
-            print: (self, parent, zone, line) {
-              if (line.contains('reference leak') || line.contains('JSError') || line.contains('QuickJsRuntime2') || line.contains('_JSFunction') || line.contains('FLUTTER_NATIVEJS')) {
-                return;
-              }
-              parent.print(zone, line);
-            },
-          ),
-        );
-      } catch (_) {}
-    }
-    return [];
-  }
-
-  static Future<List<PluginSettingField>> getPluginSettingsLayout({
-    required String code,
-    required String scraperId,
-    Duration timeout = const Duration(seconds: 15),
-  }) async {
-    final runtime = getJavascriptRuntime();
-    final resultCompleter = Completer<dynamic>();
-
-    try {
-      final setToGlobal = runtime.evaluate("(key, val) => { this[key] = val; }").rawResult as JSInvokable;
-      setToGlobal.invoke(['__get_scraper_id', () => scraperId]);
-      setToGlobal.invoke(['__get_scraper_settings', () => "{}"]);
-      setToGlobal.invoke(['__get_tmdb_api_key', () => ""]);
-      setToGlobal.invoke(['__capture_result', (dynamic res) {
-        if (!resultCompleter.isCompleted) {
-          resultCompleter.complete(res);
-        }
-      }]);
-      _freeJs(setToGlobal);
 
       runtime.onMessage('nuvio_console_log', (dynamic args) => null);
       runtime.onMessage('nuvio_console_error', (dynamic args) => null);
       runtime.onMessage('nuvio_console_warn', (dynamic args) => null);
 
       final fullScript = '''
+async function __plugin_sleep(ms) { await new Promise(r => setTimeout(r, ms)); }
+${NuvioJsPolyfills.staticPolyfillCode}
+${NuvioJsPolyfills.bundledLibrariesCode}
 var module = { exports: {} };
 var exports = module.exports;
-(function() {
+(function(module, exports) {
 $code
-})();
+})(module, exports);
 ${NuvioJsPolyfills.staticSettingsCallCode}
 ''';
 

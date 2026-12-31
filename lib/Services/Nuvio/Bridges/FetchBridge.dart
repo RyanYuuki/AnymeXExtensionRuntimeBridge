@@ -9,14 +9,17 @@ class FetchBridge {
   static const String defaultUserAgent =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36';
 
+  static const int _maxBytes = 2 * 1024 * 1024;
+
   static Future<String> executeFetch(
     String url,
     String method,
     String headersJson,
     String bodyKind,
     String bodyValue,
-    bool followRedirects,
-  ) async {
+    bool followRedirects, {
+    String redirectMode = 'follow',
+  }) async {
     String effectiveUrl = url;
     if (effectiveUrl.contains('api.themoviedb.org')) {
       effectiveUrl = effectiveUrl.replaceFirst('api.themoviedb.org', 'api.tmdb.org');
@@ -38,6 +41,9 @@ class FetchBridge {
 
     try {
       final uri = Uri.parse(effectiveUrl);
+      if (uri.scheme != 'http' && uri.scheme != 'https') {
+        throw ArgumentError('Unsupported URL scheme: ${uri.scheme}');
+      }
       final request = http.Request(method, uri);
       request.followRedirects = followRedirects;
 
@@ -58,16 +64,36 @@ class FetchBridge {
       }
 
       if (bodyKind == 'text') {
+        final encoded = utf8.encode(bodyValue);
+        if (encoded.length > _maxBytes) {
+          throw ArgumentError('Request body exceeds 2 MiB limit');
+        }
         request.body = bodyValue;
       } else if (bodyKind == 'base64' && bodyValue.isNotEmpty) {
-        request.bodyBytes = base64Decode(bodyValue);
+        final decoded = base64Decode(bodyValue);
+        if (decoded.length > _maxBytes) {
+          throw ArgumentError('Request body exceeds 2 MiB limit');
+        }
+        request.bodyBytes = decoded;
       }
 
       final fetchTimeout = (effectiveUrl.contains('api.tmdb.org') || effectiveUrl.contains('api.themoviedb.org'))
           ? const Duration(seconds: 4)
           : const Duration(seconds: 8);
       final streamedResponse = await _client.send(request).timeout(fetchTimeout);
+      if (redirectMode == 'error' &&
+          streamedResponse.statusCode >= 300 &&
+          streamedResponse.statusCode < 400) {
+        throw Exception('Redirect error (HTTP ${streamedResponse.statusCode})');
+      }
+      final contentLength = streamedResponse.contentLength;
+      if (contentLength != null && contentLength > _maxBytes) {
+        throw Exception('Response exceeds 2 MiB limit');
+      }
       final response = await http.Response.fromStream(streamedResponse);
+      if (response.bodyBytes.length > _maxBytes) {
+        throw Exception('Response exceeds 2 MiB limit');
+      }
 
       if (response.statusCode >= 200 && response.statusCode < 300) {
         return _buildResponseJson(response, effectiveUrl);

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
@@ -6,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 
 class NuvioScraperStore {
   static final Map<String, String> _memoryCache = {};
+  static final Map<String, String> _hashCache = {};
   static Directory? _scrapersDir;
 
   static Future<Directory> _getDirectory() async {
@@ -20,7 +22,16 @@ class NuvioScraperStore {
   }
 
   static String _fileKey(String scraperId) {
-    return sha256.convert(scraperId.toLowerCase().codeUnits).toString();
+    return sha256.convert(utf8.encode(scraperId.toLowerCase())).toString();
+  }
+
+  static String computeHash(String code) {
+    return sha256.convert(utf8.encode(code)).toString();
+  }
+
+  static String? getCodeHash(String scraperId) {
+    final lower = scraperId.toLowerCase();
+    return _hashCache[lower] ?? _hashCache[scraperId];
   }
 
   static String? getScraperCode(String scraperId) {
@@ -28,15 +39,21 @@ class NuvioScraperStore {
     return _memoryCache[lower] ?? _memoryCache[scraperId];
   }
 
-  static Future<void> saveCode(String scraperId, String code) async {
+  static Future<String> saveCode(String scraperId, String code) async {
     final lower = scraperId.toLowerCase();
+    final hash = computeHash(code);
     _memoryCache[lower] = code;
     _memoryCache[scraperId] = code;
+    _hashCache[lower] = hash;
+    _hashCache[scraperId] = hash;
     try {
       final dir = await _getDirectory();
-      final file = File(p.join(dir.path, '${_fileKey(scraperId)}.js'));
-      await file.writeAsString(code, flush: true);
+      final targetPath = p.join(dir.path, '${_fileKey(scraperId)}.js');
+      final tmpFile = File('$targetPath.tmp');
+      await tmpFile.writeAsString(code, flush: true);
+      await tmpFile.rename(targetPath);
     } catch (_) {}
+    return hash;
   }
 
   static Future<String?> loadCode(String scraperId) async {
@@ -51,8 +68,11 @@ class NuvioScraperStore {
         final code = await file.readAsString();
         if (code.isNotEmpty) {
           final lower = scraperId.toLowerCase();
+          final hash = computeHash(code);
           _memoryCache[lower] = code;
           _memoryCache[scraperId] = code;
+          _hashCache[lower] = hash;
+          _hashCache[scraperId] = hash;
           return code;
         }
       }
@@ -76,6 +96,8 @@ class NuvioScraperStore {
   static Future<void> deleteCode(String scraperId) async {
     _memoryCache.remove(scraperId.toLowerCase());
     _memoryCache.remove(scraperId);
+    _hashCache.remove(scraperId.toLowerCase());
+    _hashCache.remove(scraperId);
     try {
       final dir = await _getDirectory();
       final file = File(p.join(dir.path, '${_fileKey(scraperId)}.js'));
@@ -87,5 +109,6 @@ class NuvioScraperStore {
 
   static void clearMemoryCache() {
     _memoryCache.clear();
+    _hashCache.clear();
   }
 }

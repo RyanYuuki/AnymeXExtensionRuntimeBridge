@@ -15,8 +15,10 @@ import '../../Models/Source.dart';
 import '../../Models/SourceParams.dart';
 import '../../Models/SourcePreference.dart';
 import '../../Models/Video.dart';
+import '../../Network/SharedHttpClient.dart';
 import '../../Settings/KvStore.dart';
 import '../Debrid/DebridResolverService.dart';
+import '../Shared/AnimeIdMapping.dart';
 import 'Models/PluginManifest.dart';
 import 'NuvioPluginExtensions.dart';
 import 'NuvioPluginRuntime.dart';
@@ -27,7 +29,7 @@ class NuvioPluginSourceMethods extends SourceMethods {
   final PluginScraper scraper;
   final String? repositoryUrl;
 
-  static final http.Client _httpClient = http.Client();
+  static http.Client get _httpClient => SharedHttpClient.client;
 
   NuvioPluginSourceMethods(
     this._source,
@@ -225,21 +227,34 @@ class NuvioPluginSourceMethods extends SourceMethods {
     }
 
     if (!id.startsWith('tt')) {
-      if (int.tryParse(id) != null) {
-        try {
-          final armRes = await _httpClient.get(
-            Uri.parse('https://arm.haglund.dev/api/v2/ids?source=anilist&id=$id'),
-          ).timeout(const Duration(seconds: 4));
-          if (armRes.statusCode == 200) {
-            final armData = jsonDecode(armRes.body);
-            if (armData is Map && armData['imdb'] != null) {
-              final foundImdb = armData['imdb'].toString();
-              if (foundImdb.startsWith('tt')) {
-                id = foundImdb;
+      if (AnimeIdMapping.isAnimeId(id)) {
+        final aniData = await AnimeIdMapping.fetchAniZipMapping(id);
+        final aniImdb = AnimeIdMapping.extractImdbIdFromAniZip(aniData);
+        if (aniImdb != null) {
+          id = aniImdb;
+        }
+      } else if (int.tryParse(id) != null) {
+        final aniData = await AnimeIdMapping.fetchAniZipMapping('anilist:$id');
+        final aniImdb = AnimeIdMapping.extractImdbIdFromAniZip(aniData);
+        if (aniImdb != null) {
+          id = aniImdb;
+        }
+        if (!id.startsWith('tt')) {
+          try {
+            final armRes = await _httpClient.get(
+              Uri.parse('https://arm.haglund.dev/api/v2/ids?source=anilist&id=$id'),
+            ).timeout(const Duration(seconds: 4));
+            if (armRes.statusCode == 200) {
+              final armData = jsonDecode(armRes.body);
+              if (armData is Map && armData['imdb'] != null) {
+                final foundImdb = armData['imdb'].toString();
+                if (foundImdb.startsWith('tt')) {
+                  id = foundImdb;
+                }
               }
             }
-          }
-        } catch (_) {}
+          } catch (_) {}
+        }
         if (!id.startsWith('tt')) {
           try {
             final tmdbRes = await _httpClient.get(
@@ -378,6 +393,59 @@ class NuvioPluginSourceMethods extends SourceMethods {
     return [];
   }
 
+  Map<String, dynamic> _readSavedSettings() {
+    final rawSettings = KvStore.get<String>('nuvio_settings_${scraper.uid}') ??
+        KvStore.get<String>('nuvio_settings_${scraper.id}') ??
+        '{}';
+    try {
+      final decoded = jsonDecode(rawSettings);
+      if (decoded is Map) {
+        return Map<String, dynamic>.from(decoded);
+      }
+    } catch (_) {}
+    return {};
+  }
+
+  Future<String?> _ensureScraperCode() async {
+    final uid = scraper.uid;
+    final lookupId = scraper.id;
+    String? code = scraper.code ??
+        NuvioScraperStore.getScraperCode(uid) ??
+        NuvioScraperStore.getScraperCode(lookupId);
+    code ??= await NuvioScraperStore.loadCode(uid);
+    code ??= await NuvioScraperStore.loadCode(lookupId);
+
+    if (code == null && lookupId != lookupId.toLowerCase()) {
+      code = NuvioScraperStore.getScraperCode(lookupId.toLowerCase());
+      code ??= await NuvioScraperStore.loadCode(lookupId.toLowerCase());
+    }
+
+    if (code == null || code.isEmpty) {
+      if (scraper.sourceUrl != null && scraper.sourceUrl!.isNotEmpty) {
+        code = await NuvioScraperStore.downloadAndStoreScraper(uid, scraper.sourceUrl!);
+      }
+      if (code == null || code.isEmpty) {
+        final effectiveRepoUrl = scraper.repositoryUrl.isNotEmpty
+            ? scraper.repositoryUrl
+            : (repositoryUrl ?? _source.repo ?? _source.baseUrl ?? '');
+        if (effectiveRepoUrl.isNotEmpty && scraper.filename.isNotEmpty) {
+          final codeUrl = NuvioPluginExtensions.resolveRepoAssetUrl(
+            effectiveRepoUrl,
+            scraper.filename,
+          );
+          code = await NuvioScraperStore.downloadAndStoreScraper(uid, codeUrl);
+        }
+      }
+    }
+
+    if (code != null && code.isNotEmpty) {
+      scraper.code = code;
+      scraper.codeHash = NuvioScraperStore.getCodeHash(uid) ??
+          NuvioScraperStore.computeHash(code);
+    }
+    return code;
+  }
+
   @override
   Future<List<Video>> getVideoList(XEpisode episode, {SourceParams? parameters}) async {
     final epUrl = episode.url ?? '';
@@ -427,6 +495,24 @@ class NuvioPluginSourceMethods extends SourceMethods {
       mediaType = parts[1];
     }
 
+    if (AnimeIdMapping.isAnimeId(tmdbId)) {
+      final resolved = await AnimeIdMapping.resolveAnimeToTmdb(
+        tmdbId,
+        flatEpisode: epNum,
+      );
+      if (resolved != null) {
+        tmdbId = resolved.tmdbId;
+        mediaType = resolved.mediaType;
+        if (resolved.mediaType == 'movie') {
+          seasonNum = null;
+          epNum = null;
+        } else {
+          if (resolved.season != null) seasonNum = resolved.season;
+          if (resolved.episode != null) epNum = resolved.episode;
+        }
+      }
+    }
+
     if (tmdbId.startsWith('tt')) {
       if (imdbId.isEmpty) imdbId = tmdbId;
       try {
@@ -444,23 +530,11 @@ class NuvioPluginSourceMethods extends SourceMethods {
         }
       } catch (_) {}
       if (tmdbId.startsWith('tt')) {
-        try {
-          final findRes = await _httpClient.get(
-            Uri.parse('https://api.themoviedb.org/3/find/$tmdbId?api_key=439c478a771f35c05022f9feabcca01c&external_source=imdb_id'),
-          ).timeout(const Duration(seconds: 4));
-          if (findRes.statusCode == 200) {
-            final fData = jsonDecode(findRes.body);
-            final tvResults = fData['tv_results'] as List? ?? [];
-            final movieResults = fData['movie_results'] as List? ?? [];
-            if (tvResults.isNotEmpty && tvResults[0] is Map) {
-              tmdbId = tvResults[0]['id'].toString();
-              mediaType = 'tv';
-            } else if (movieResults.isNotEmpty && movieResults[0] is Map) {
-              tmdbId = movieResults[0]['id'].toString();
-              mediaType = 'movie';
-            }
-          }
-        } catch (_) {}
+        final resolved = await AnimeIdMapping.imdbToTmdb(tmdbId);
+        if (resolved != null) {
+          tmdbId = resolved.tmdbId;
+          mediaType = resolved.mediaType;
+        }
       }
     }
 
@@ -488,23 +562,11 @@ class NuvioPluginSourceMethods extends SourceMethods {
           }
         } catch (_) {}
         if (tmdbId.startsWith('tt')) {
-          try {
-            final findRes = await _httpClient.get(
-              Uri.parse('https://api.themoviedb.org/3/find/$tmdbId?api_key=439c478a771f35c05022f9feabcca01c&external_source=imdb_id'),
-            ).timeout(const Duration(seconds: 4));
-            if (findRes.statusCode == 200) {
-              final fData = jsonDecode(findRes.body);
-              final tvResults = fData['tv_results'] as List? ?? [];
-              final movieResults = fData['movie_results'] as List? ?? [];
-              if (tvResults.isNotEmpty && tvResults[0] is Map) {
-                tmdbId = tvResults[0]['id'].toString();
-                mediaType = 'tv';
-              } else if (movieResults.isNotEmpty && movieResults[0] is Map) {
-                tmdbId = movieResults[0]['id'].toString();
-                mediaType = 'movie';
-              }
-            }
-          } catch (_) {}
+          final resolved = await AnimeIdMapping.imdbToTmdb(tmdbId);
+          if (resolved != null) {
+            tmdbId = resolved.tmdbId;
+            mediaType = resolved.mediaType;
+          }
         }
       }
     }
@@ -519,60 +581,22 @@ class NuvioPluginSourceMethods extends SourceMethods {
       imdbId = tmp;
     }
 
-    final lookupId = scraper.id;
-    String? code = scraper.code ?? NuvioScraperStore.getScraperCode(lookupId);
-    code ??= await NuvioScraperStore.loadCode(lookupId);
-
-    if (code == null && lookupId != lookupId.toLowerCase()) {
-      code = NuvioScraperStore.getScraperCode(lookupId.toLowerCase());
-      code ??= await NuvioScraperStore.loadCode(lookupId.toLowerCase());
-    }
-
-    if (code == null || code.isEmpty) {
-      if (scraper.sourceUrl != null && scraper.sourceUrl!.isNotEmpty) {
-        code = await NuvioScraperStore.downloadAndStoreScraper(lookupId, scraper.sourceUrl!);
-      }
-      if (code == null || code.isEmpty) {
-        final effectiveRepoUrl = scraper.repositoryUrl.isNotEmpty
-            ? scraper.repositoryUrl
-            : (repositoryUrl ?? _source.repo ?? _source.baseUrl ?? '');
-        if (effectiveRepoUrl.isNotEmpty && scraper.filename.isNotEmpty) {
-          final manifestUrl = NuvioPluginExtensions.normalizeManifestUrl(effectiveRepoUrl);
-          var repoBase = manifestUrl.split('?').first;
-          if (repoBase.endsWith('/manifest.json')) {
-            repoBase = repoBase.substring(0, repoBase.length - '/manifest.json'.length);
-          } else if (repoBase.endsWith('manifest.json')) {
-            repoBase = repoBase.substring(0, repoBase.length - 'manifest.json'.length);
-          }
-          repoBase = repoBase.replaceAll(RegExp(r'/+$'), '');
-          final cleanFilename = scraper.filename.replaceAll(RegExp(r'^/+'), '');
-          final codeUrl = (scraper.filename.startsWith('http://') || scraper.filename.startsWith('https://'))
-              ? scraper.filename
-              : '$repoBase/$cleanFilename';
-          code = await NuvioScraperStore.downloadAndStoreScraper(lookupId, codeUrl);
-        }
-      }
-    }
-
+    final code = await _ensureScraperCode();
     if (code == null || code.isEmpty) {
       Logger.log('No scraper code found for ${scraper.id}');
       return [];
     }
-    scraper.code = code;
 
-    final rawSettings = KvStore.get<String>('nuvio_settings_${scraper.id}') ?? '{}';
-    Map<String, dynamic> currentSettings = {};
-    try {
-      currentSettings = Map<String, dynamic>.from(jsonDecode(rawSettings));
-    } catch (_) {}
+    final currentSettings = _readSavedSettings();
 
     final results = await NuvioPluginRuntime.executePlugin(
-      scraperId: lookupId,
+      scraperId: scraper.id,
       code: code,
       tmdbId: tmdbId,
       mediaType: mediaType,
       season: seasonNum,
       episode: epNum,
+      declaredTypes: scraper.supportedTypes,
       scraperSettings: currentSettings,
       timeout: const Duration(seconds: 45),
     );
@@ -582,6 +606,7 @@ class NuvioPluginSourceMethods extends SourceMethods {
     final torrServer = _resolveTorrServer();
     final isDebridActive = DebridResolverService.isEnabled();
     final videoList = <Video>[];
+    final seenStreamUrls = <String>{};
 
     for (final res in results) {
       final cleanTitle = res.title.split('\n').first.trim();
@@ -602,7 +627,7 @@ class NuvioPluginSourceMethods extends SourceMethods {
               episode: epNum,
               name: videoTitle,
             );
-            if (debridLink != null) {
+            if (debridLink != null && seenStreamUrls.add(debridLink.url)) {
               videoList.add(Video(
                 '[${debridLink.provider}] $videoTitle',
                 debridLink.url,
@@ -628,20 +653,22 @@ class NuvioPluginSourceMethods extends SourceMethods {
           streamUrl = 'magnet:?xt=urn:btih:$hash&dn=${Uri.encodeComponent(videoTitle)}';
         }
 
-        videoList.add(Video(
-          '[P2P] $videoTitle',
-          streamUrl,
-          quality,
-          subtitles: trackSubs,
-          headers: res.headers,
-          extraData: {
-            'infoHash': hash,
-            'seeders': res.seeders,
-            'peers': res.peers,
-            'size': res.size,
-          },
-        ));
-      } else if (res.url.isNotEmpty) {
+        if (seenStreamUrls.add(streamUrl)) {
+          videoList.add(Video(
+            '[P2P] $videoTitle',
+            streamUrl,
+            quality,
+            subtitles: trackSubs,
+            headers: res.headers,
+            extraData: {
+              'infoHash': hash,
+              'seeders': res.seeders,
+              'peers': res.peers,
+              'size': res.size,
+            },
+          ));
+        }
+      } else if (res.url.isNotEmpty && seenStreamUrls.add(res.url)) {
         videoList.add(Video(
           videoTitle,
           res.url,
@@ -651,6 +678,7 @@ class NuvioPluginSourceMethods extends SourceMethods {
           extraData: {
             'provider': res.provider,
             'size': res.size,
+            if (res.type != null) 'container': res.type,
           },
         ));
       }
@@ -682,9 +710,34 @@ class NuvioPluginSourceMethods extends SourceMethods {
 
   @override
   Future<List<SourcePreference>> getPreference() async {
+    final currentSettings = _readSavedSettings();
+    List<PluginSettingField> fields = scraper.settings;
+
+    if (scraper.hasSettings || fields.isEmpty) {
+      try {
+        final code = await _ensureScraperCode();
+        if (code != null && code.isNotEmpty) {
+          final dynamicFields = await NuvioPluginRuntime.getPluginSettingsLayout(
+            code: code,
+            scraperId: scraper.id,
+            scraperSettings: currentSettings,
+          );
+          if (dynamicFields.isNotEmpty) {
+            fields = dynamicFields;
+          }
+        }
+      } catch (e) {
+        Logger.log('Nuvio getPreference dynamic layout failed for ${scraper.id}: $e');
+      }
+    }
+
     final preferences = <SourcePreference>[];
 
-    for (final field in scraper.settings) {
+    for (final field in fields) {
+      final savedValue = currentSettings.containsKey(field.key)
+          ? currentSettings[field.key]
+          : field.defaultValue;
+
       if (field.type == 'select') {
         preferences.add(SourcePreference(
           key: field.key,
@@ -693,16 +746,16 @@ class NuvioPluginSourceMethods extends SourceMethods {
             summary: field.description ?? '',
             entries: field.options.map((o) => o['label'] ?? '').toList(),
             entryValues: field.options.map((o) => o['value'] ?? '').toList(),
-            value: field.defaultValue?.toString() ?? '',
+            value: savedValue?.toString() ?? '',
           ),
         ));
-      } else if (field.type == 'checkbox') {
+      } else if (field.type == 'checkbox' || field.type == 'boolean' || field.type == 'toggle') {
         preferences.add(SourcePreference(
           key: field.key,
           checkBoxPreference: CheckBoxPreference(
             title: field.label,
             summary: field.description ?? '',
-            value: field.defaultValue == true || field.defaultValue == 'true',
+            value: savedValue == true || savedValue == 'true',
           ),
         ));
       } else {
@@ -711,7 +764,7 @@ class NuvioPluginSourceMethods extends SourceMethods {
           editTextPreference: EditTextPreference(
             title: field.label,
             summary: field.description ?? '',
-            value: field.defaultValue?.toString() ?? '',
+            value: savedValue?.toString() ?? '',
           ),
         ));
       }
@@ -723,11 +776,10 @@ class NuvioPluginSourceMethods extends SourceMethods {
   @override
   Future<bool> setPreference(SourcePreference pref, dynamic value) async {
     try {
-      final rawSettings = KvStore.get<String>('nuvio_settings_${scraper.id}') ?? '{}';
-      final currentSettings = Map<String, dynamic>.from(jsonDecode(rawSettings));
+      final currentSettings = _readSavedSettings();
       if (pref.key != null) {
         currentSettings[pref.key!] = value;
-        KvStore.setSync('nuvio_settings_${scraper.id}', jsonEncode(currentSettings));
+        KvStore.setSync('nuvio_settings_${scraper.uid}', jsonEncode(currentSettings));
         return true;
       }
     } catch (_) {}

@@ -1,10 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
-import 'package:http/http.dart' as http;
+import 'dart:io';
 import '../../Extensions/Extensions.dart';
 import '../../Extensions/SourceMethods.dart';
 import '../../Logger.dart';
 import '../../Models/Source.dart';
+import '../../Network/SharedHttpClient.dart';
 import '../../Settings/KvStore.dart';
 import 'Models/PluginManifest.dart';
 import 'NuvioPluginRuntime.dart';
@@ -16,7 +17,6 @@ class NuvioPluginExtensions extends Extension {
   static const String _installedScraperIdsKey = 'nuvio_installed_scraper_ids';
 
   final Map<String, PluginScraper> _scrapers = {};
-  static final http.Client _httpClient = http.Client();
 
   @override
   String get id => 'nuvio';
@@ -53,10 +53,36 @@ class NuvioPluginExtensions extends Extension {
     return query.isEmpty ? manifestPath : '$manifestPath?$query';
   }
 
+  static String resolveRepoAssetUrl(String repoUrl, String filename) {
+    if (filename.startsWith('http://') || filename.startsWith('https://')) {
+      return filename;
+    }
+    final manifestUrl = normalizeManifestUrl(repoUrl);
+    var repoBase = manifestUrl.split('?').first;
+    if (repoBase.endsWith('/manifest.json')) {
+      repoBase =
+          repoBase.substring(0, repoBase.length - '/manifest.json'.length);
+    } else if (repoBase.endsWith('manifest.json')) {
+      repoBase =
+          repoBase.substring(0, repoBase.length - 'manifest.json'.length);
+    }
+    repoBase = repoBase.replaceAll(RegExp(r'/+$'), '');
+    final cleanFilename = filename.replaceAll(RegExp(r'^/+'), '');
+    return '$repoBase/$cleanFilename';
+  }
+
+  static String scraperUid(String manifestUrl, String scraperId) {
+    final normalized = normalizeManifestUrl(manifestUrl).toLowerCase();
+    return normalized.isNotEmpty ? '$normalized:$scraperId' : scraperId;
+  }
+
   PluginScraper? _lookupScraper(String? id) {
     if (id == null || id.isEmpty) return null;
     if (_scrapers.containsKey(id)) return _scrapers[id];
     final lower = id.toLowerCase();
+    for (final entry in _scrapers.entries) {
+      if (entry.key.toLowerCase() == lower) return entry.value;
+    }
     for (final s in _scrapers.values) {
       if (s.id.toLowerCase() == lower || s.name.toLowerCase() == lower) {
         return s;
@@ -102,21 +128,10 @@ class NuvioPluginExtensions extends Extension {
     unawaited(fetchAnimeExtensions());
   }
 
-  List<Repo> _loadRepos(ItemType type) {
-    final encoded = getVal<List<String>>('$id${type.name}Repos');
-    if (encoded != null && encoded.isNotEmpty) {
-      try {
-        return encoded.map((e) => Repo.fromJson(jsonDecode(e))).toList();
-      } catch (_) {}
-    }
-    return [];
-  }
+  List<Repo> _loadRepos(ItemType type) => loadRepos(type);
 
   void _saveRepos(List<Repo> repos, ItemType type) {
-    setVal(
-      '$id${type.name}Repos',
-      repos.map((e) => jsonEncode(e.toJson())).toList(),
-    );
+    saveRepos(repos, type);
   }
 
   Future<void> _loadFromStorage() async {
@@ -129,7 +144,7 @@ class NuvioPluginExtensions extends Extension {
             for (final item in decoded) {
               if (item is Map) {
                 final scraper = PluginScraper.fromJson(Map<String, dynamic>.from(item));
-                _scrapers[scraper.id] = scraper;
+                _scrapers[scraper.uid] = scraper;
               }
             }
           }
@@ -150,6 +165,7 @@ class NuvioPluginExtensions extends Extension {
       }
 
       final installedSources = <Source>[];
+      final installedScraperUids = <String>{};
       for (final id in installedIds) {
         var scraper = _lookupScraper(id);
         if (scraper == null) {
@@ -159,8 +175,9 @@ class NuvioPluginExtensions extends Extension {
             version: '1.0.0',
             filename: '$id.js',
           );
-          _scrapers[id] = scraper;
+          _scrapers[scraper.uid] = scraper;
         }
+        installedScraperUids.add(scraper.uid);
         installedSources.add(_scraperToSource(scraper, repoUrl: scraper.repositoryUrl));
       }
 
@@ -168,7 +185,8 @@ class NuvioPluginExtensions extends Extension {
 
       final availableSources = <Source>[];
       for (final scraper in _scrapers.values) {
-        if (!installedIds.contains(scraper.id)) {
+        if (!installedScraperUids.contains(scraper.uid) &&
+            !installedIds.contains(scraper.id)) {
           availableSources.add(_scraperToSource(scraper, repoUrl: scraper.repositoryUrl));
         }
       }
@@ -198,7 +216,7 @@ class NuvioPluginExtensions extends Extension {
 
   Source _scraperToSource(PluginScraper scraper, {String? repoUrl}) {
     return Source(
-      id: scraper.id,
+      id: scraper.uid,
       name: scraper.name,
       baseUrl: scraper.repositoryUrl,
       lang: 'all',
@@ -215,39 +233,51 @@ class NuvioPluginExtensions extends Extension {
   Future<List<PluginScraper>> fetchRepositoryScrapers(String repoUrl) async {
     final manifestUrl = normalizeManifestUrl(repoUrl);
     try {
-      final res = await _httpClient.get(Uri.parse(manifestUrl));
-      if (res.statusCode != 200) {
+      final body = await SharedHttpClient.getStringWithEtag(manifestUrl);
+      if (body == null || body.isEmpty) {
         return [];
       }
 
-      final decoded = jsonDecode(res.body);
+      final decoded = jsonDecode(body);
       if (decoded is Map<String, dynamic>) {
         final manifest = PluginManifest.fromJson(decoded, repositoryUrl: manifestUrl);
-        String repoBase = manifestUrl.split('?').first;
-        if (repoBase.endsWith('/manifest.json')) {
-          repoBase = repoBase.substring(0, repoBase.length - '/manifest.json'.length);
-        } else if (repoBase.endsWith('manifest.json')) {
-          repoBase = repoBase.substring(0, repoBase.length - 'manifest.json'.length);
-        }
-        repoBase = repoBase.replaceAll(RegExp(r'/+$'), '');
 
         final results = <PluginScraper>[];
+        final seenUids = <String>{};
+        final currentPlatform = Platform.operatingSystem;
         for (final s in manifest.scrapers) {
-          final cleanFilename = s.filename.replaceAll(RegExp(r'^/+'), '');
-          final downloadUrl = (s.filename.startsWith('http://') || s.filename.startsWith('https://'))
-              ? s.filename
-              : '$repoBase/$cleanFilename';
+          if (!s.enabled || !s.supportsPlatform(currentPlatform)) {
+            continue;
+          }
+          final downloadUrl = resolveRepoAssetUrl(manifestUrl, s.filename);
           s.sourceUrl = downloadUrl;
 
-          String? code = NuvioScraperStore.getScraperCode(s.id);
+          String? code = NuvioScraperStore.getScraperCode(s.uid) ??
+              NuvioScraperStore.getScraperCode(s.id);
+          code ??= await NuvioScraperStore.loadCode(s.uid);
           code ??= await NuvioScraperStore.loadCode(s.id);
-          code ??= await NuvioScraperStore.downloadAndStoreScraper(s.id, downloadUrl);
+          code ??= await NuvioScraperStore.downloadAndStoreScraper(s.uid, downloadUrl);
           if (code != null) {
             s.code = code;
+            s.codeHash = NuvioScraperStore.getCodeHash(s.uid) ??
+                NuvioScraperStore.computeHash(code);
           }
-          _scrapers[s.id] = s;
+          _scrapers[s.uid] = s;
+          seenUids.add(s.uid);
           results.add(s);
         }
+
+        final removedKeys = _scrapers.entries
+            .where((e) =>
+                Extension.isMatchingRepoUrl(e.value.repositoryUrl, manifestUrl) &&
+                !seenUids.contains(e.key))
+            .map((e) => e.key)
+            .toList();
+        for (final key in removedKeys) {
+          _scrapers.remove(key);
+          await NuvioScraperStore.deleteCode(key);
+        }
+
         _persistCache();
         return results;
       }
@@ -331,28 +361,21 @@ class NuvioPluginExtensions extends Extension {
         : (source.repo ?? source.baseUrl ?? '');
 
     if (scraper.code == null || scraper.code!.isEmpty) {
-      String? code = NuvioScraperStore.getScraperCode(scraper.id);
+      String? code = NuvioScraperStore.getScraperCode(scraper.uid) ??
+          NuvioScraperStore.getScraperCode(scraper.id);
+      code ??= await NuvioScraperStore.loadCode(scraper.uid);
       code ??= await NuvioScraperStore.loadCode(scraper.id);
       if (code == null && scraper.sourceUrl != null && scraper.sourceUrl!.isNotEmpty) {
-        code = await NuvioScraperStore.downloadAndStoreScraper(scraper.id, scraper.sourceUrl!);
+        code = await NuvioScraperStore.downloadAndStoreScraper(scraper.uid, scraper.sourceUrl!);
       }
       if (code == null && effectiveRepo.isNotEmpty && scraper.filename.isNotEmpty) {
-        final manifestUrl = normalizeManifestUrl(effectiveRepo);
-        var repoBase = manifestUrl.split('?').first;
-        if (repoBase.endsWith('/manifest.json')) {
-          repoBase = repoBase.substring(0, repoBase.length - '/manifest.json'.length);
-        } else if (repoBase.endsWith('manifest.json')) {
-          repoBase = repoBase.substring(0, repoBase.length - 'manifest.json'.length);
-        }
-        repoBase = repoBase.replaceAll(RegExp(r'/+$'), '');
-        final cleanFilename = scraper.filename.replaceAll(RegExp(r'^/+'), '');
-        final codeUrl = (scraper.filename.startsWith('http://') || scraper.filename.startsWith('https://'))
-            ? scraper.filename
-            : '$repoBase/$cleanFilename';
-        code = await NuvioScraperStore.downloadAndStoreScraper(scraper.id, codeUrl);
+        final codeUrl = resolveRepoAssetUrl(effectiveRepo, scraper.filename);
+        code = await NuvioScraperStore.downloadAndStoreScraper(scraper.uid, codeUrl);
       }
       if (code != null) {
         scraper.code = code;
+        scraper.codeHash = NuvioScraperStore.getCodeHash(scraper.uid) ??
+            NuvioScraperStore.computeHash(code);
       }
     }
 
@@ -367,24 +390,31 @@ class NuvioPluginExtensions extends Extension {
       } catch (_) {}
     }
 
-    installedIds.add(scraperId);
+    installedIds.add(scraper.uid);
     _persistInstalledIds(installedIds);
     _persistCache();
 
     final installedSource = _scraperToSource(scraper, repoUrl: effectiveRepo);
     final current = getInstalledRx(ItemType.anime).value;
-    if (!current.any((s) => s.id == source.id)) {
+    if (!current.any((s) => s.id == installedSource.id || s.id == scraper!.id)) {
       getInstalledRx(ItemType.anime).value = [...current, installedSource];
     }
 
     final available = getAvailableRx(ItemType.anime).value;
-    getAvailableRx(ItemType.anime).value = available.where((s) => s.id != source.id).toList();
+    getAvailableRx(ItemType.anime).value = available
+        .where((s) => s.id != installedSource.id && s.id != scraper!.id)
+        .toList();
   }
 
   @override
   Future<void> uninstallSource(Source source) async {
     final scraperId = source.id ?? '';
+    final scraper = _lookupScraper(scraperId);
     await NuvioScraperStore.deleteCode(scraperId);
+    if (scraper != null) {
+      await NuvioScraperStore.deleteCode(scraper.uid);
+      await NuvioScraperStore.deleteCode(scraper.id);
+    }
 
     final rawInstalledIds = getVal<String>(_installedScraperIdsKey);
     final installedIds = <String>{};
@@ -398,16 +428,24 @@ class NuvioPluginExtensions extends Extension {
     }
 
     installedIds.remove(scraperId);
+    if (scraper != null) {
+      installedIds.remove(scraper.uid);
+      installedIds.remove(scraper.id);
+    }
     _persistInstalledIds(installedIds);
 
     final current = getInstalledRx(ItemType.anime).value;
-    getInstalledRx(ItemType.anime).value = current.where((s) => s.id != source.id).toList();
+    getInstalledRx(ItemType.anime).value = current
+        .where((s) =>
+            s.id != source.id &&
+            (scraper == null || (s.id != scraper.uid && s.id != scraper.id)))
+        .toList();
 
-    final scraper = _lookupScraper(scraperId);
     if (scraper != null) {
       final available = getAvailableRx(ItemType.anime).value;
-      if (!available.any((s) => s.id == scraperId)) {
-        getAvailableRx(ItemType.anime).value = [...available, source];
+      final restoredSource = _scraperToSource(scraper, repoUrl: scraper.repositoryUrl);
+      if (!available.any((s) => s.id == restoredSource.id)) {
+        getAvailableRx(ItemType.anime).value = [...available, restoredSource];
       }
     }
   }
@@ -427,24 +465,16 @@ class NuvioPluginExtensions extends Extension {
 
     String? code;
     if (scraper.sourceUrl != null && scraper.sourceUrl!.isNotEmpty) {
-      code = await NuvioScraperStore.downloadAndStoreScraper(scraper.id, scraper.sourceUrl!);
+      code = await NuvioScraperStore.downloadAndStoreScraper(scraper.uid, scraper.sourceUrl!);
     } else if (effectiveRepo.isNotEmpty && scraper.filename.isNotEmpty) {
-      final manifestUrl = normalizeManifestUrl(effectiveRepo);
-      var repoBase = manifestUrl.split('?').first;
-      if (repoBase.endsWith('/manifest.json')) {
-        repoBase = repoBase.substring(0, repoBase.length - '/manifest.json'.length);
-      } else if (repoBase.endsWith('manifest.json')) {
-        repoBase = repoBase.substring(0, repoBase.length - 'manifest.json'.length);
-      }
-      repoBase = repoBase.replaceAll(RegExp(r'/+$'), '');
-      final cleanFilename = scraper.filename.replaceAll(RegExp(r'^/+'), '');
-      final codeUrl = (scraper.filename.startsWith('http://') || scraper.filename.startsWith('https://'))
-          ? scraper.filename
-          : '$repoBase/$cleanFilename';
-      code = await NuvioScraperStore.downloadAndStoreScraper(scraper.id, codeUrl);
+      final codeUrl = resolveRepoAssetUrl(effectiveRepo, scraper.filename);
+      code = await NuvioScraperStore.downloadAndStoreScraper(scraper.uid, codeUrl);
     }
     if (code != null) {
       scraper.code = code;
+      scraper.codeHash = NuvioScraperStore.getCodeHash(scraper.uid) ??
+          NuvioScraperStore.computeHash(code);
+      _persistCache();
     }
   }
 

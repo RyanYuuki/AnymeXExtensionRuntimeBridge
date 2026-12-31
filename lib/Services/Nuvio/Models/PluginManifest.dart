@@ -60,8 +60,13 @@ class PluginScraper {
   String? sourceUrl;
   final List<PluginSettingField> settings;
   String? code;
+  String? codeHash;
 
   List<String> get supportedMedia => supportedTypes;
+
+  String get uid => repositoryUrl.isNotEmpty
+      ? '${repositoryUrl.toLowerCase()}:$id'
+      : id;
 
   PluginScraper({
     required this.id,
@@ -81,11 +86,25 @@ class PluginScraper {
     this.sourceUrl,
     this.settings = const [],
     this.code,
+    this.codeHash,
   });
 
   bool supportsType(String type) {
     final norm = type.toLowerCase() == 'series' ? 'tv' : type.toLowerCase();
     return supportedTypes.map((t) => t.toLowerCase() == 'series' ? 'tv' : t.toLowerCase()).contains(norm);
+  }
+
+  bool supportsPlatform(String platform) {
+    final p = platform.toLowerCase();
+    final aliases = <String>{
+      p,
+      if (p == 'android' || p == 'ios') 'mobile',
+      if (p == 'windows' || p == 'macos' || p == 'linux') 'desktop',
+    };
+    bool matches(String value) => aliases.contains(value.trim().toLowerCase());
+    final allowed = supportedPlatforms == null || supportedPlatforms!.isEmpty || supportedPlatforms!.any(matches);
+    final blocked = disabledPlatforms != null && disabledPlatforms!.any(matches);
+    return allowed && !blocked;
   }
 
   factory PluginScraper.fromJson(Map<String, dynamic> json, {String repositoryUrl = ''}) {
@@ -115,6 +134,7 @@ class PluginScraper {
       sourceUrl: json['sourceUrl']?.toString() ?? json['url']?.toString(),
       settings: parsedSettings,
       code: json['code']?.toString(),
+      codeHash: json['codeHash']?.toString(),
     );
   }
 
@@ -136,6 +156,7 @@ class PluginScraper {
         if (sourceUrl != null) 'sourceUrl': sourceUrl,
         'settings': settings.map((s) => s.toJson()).toList(),
         if (code != null) 'code': code,
+        if (codeHash != null) 'codeHash': codeHash,
       };
 }
 
@@ -170,32 +191,81 @@ class PluginRuntimeResult {
     this.subtitles,
   });
 
-  factory PluginRuntimeResult.fromJson(Map<String, dynamic> json) {
-    Map<String, String>? parsedHeaders;
-    if (json['headers'] is Map) {
-      parsedHeaders = (json['headers'] as Map).map((k, v) => MapEntry(k.toString(), v.toString()));
+  static String? _cleanString(Object? value) {
+    if (value is! String) return null;
+    final trimmed = value.trim();
+    if (trimmed.isEmpty || trimmed.contains('[object')) return null;
+    return trimmed;
+  }
+
+  static String? _validHttpUrl(Object? value) {
+    final raw = value is Map ? value['url'] : value;
+    final url = _cleanString(raw);
+    if (url == null) return null;
+    final uri = Uri.tryParse(url);
+    if (uri == null ||
+        (uri.scheme != 'http' && uri.scheme != 'https') ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty) {
+      return null;
     }
+    return url;
+  }
+
+  static Map<String, String>? _sanitizeHeaders(Object? value) {
+    if (value is! Map) return null;
+    final result = <String, String>{};
+    for (final entry in value.entries) {
+      final k = _cleanString(entry.key?.toString());
+      final v = _cleanString(entry.value?.toString());
+      if (k != null && v != null && k.toLowerCase() != 'range') {
+        result[k] = v;
+      }
+    }
+    return result.isEmpty ? null : result;
+  }
+
+  static String? inferContainer(String url) {
+    final lower = url.toLowerCase().split('?').first;
+    if (lower.endsWith('.m3u8') || lower.contains('.m3u8')) return 'hls';
+    if (lower.endsWith('.mpd')) return 'dash';
+    if (lower.endsWith('.mp4')) return 'mp4';
+    if (lower.endsWith('.mkv')) return 'mkv';
+    if (lower.endsWith('.webm')) return 'webm';
+    return null;
+  }
+
+  factory PluginRuntimeResult.fromJson(Map<String, dynamic> json) {
+    final parsedHeaders = _sanitizeHeaders(json['headers']);
 
     List<PluginSubtitleResult>? parsedSubs;
     if (json['subtitles'] is List) {
-      parsedSubs = (json['subtitles'] as List)
-          .whereType<Map>()
-          .map((m) => PluginSubtitleResult.fromJson(Map<String, dynamic>.from(m)))
-          .toList();
+      final subs = <PluginSubtitleResult>[];
+      for (final item in (json['subtitles'] as List).whereType<Map>()) {
+        final sub = PluginSubtitleResult.fromJson(Map<String, dynamic>.from(item));
+        if (sub.url.isNotEmpty) subs.add(sub);
+      }
+      if (subs.isNotEmpty) parsedSubs = subs;
     }
 
+    final validUrl = _validHttpUrl(json['url']) ?? '';
+    final rawHash = _cleanString(json['infoHash']?.toString())?.toLowerCase();
+
     return PluginRuntimeResult(
-      title: json['title']?.toString() ?? json['name']?.toString() ?? 'Stream',
-      name: json['name']?.toString(),
-      url: json['url']?.toString() ?? '',
-      quality: json['quality']?.toString(),
-      size: json['size']?.toString(),
-      language: json['language']?.toString(),
-      provider: json['provider']?.toString(),
-      type: json['type']?.toString(),
+      title: _cleanString(json['title']?.toString()) ??
+          _cleanString(json['name']?.toString()) ??
+          'Stream',
+      name: _cleanString(json['name']?.toString()),
+      url: validUrl,
+      quality: _cleanString(json['quality']?.toString()),
+      size: _cleanString(json['size']?.toString()),
+      language: _cleanString(json['language']?.toString()),
+      provider: _cleanString(json['provider']?.toString()),
+      type: _cleanString(json['type']?.toString()) ??
+          (validUrl.isNotEmpty ? inferContainer(validUrl) : null),
       seeders: int.tryParse(json['seeders']?.toString() ?? ''),
       peers: int.tryParse(json['peers']?.toString() ?? ''),
-      infoHash: json['infoHash']?.toString().toLowerCase(),
+      infoHash: rawHash,
       headers: parsedHeaders,
       subtitles: parsedSubs,
     );
@@ -232,15 +302,13 @@ class PluginSubtitleResult {
   });
 
   factory PluginSubtitleResult.fromJson(Map<String, dynamic> json) {
-    Map<String, String>? parsedHeaders;
-    if (json['headers'] is Map) {
-      parsedHeaders = (json['headers'] as Map).map((k, v) => MapEntry(k.toString(), v.toString()));
-    }
+    final validUrl = PluginRuntimeResult._validHttpUrl(json['url']) ?? '';
+    final parsedHeaders = PluginRuntimeResult._sanitizeHeaders(json['headers']);
 
     return PluginSubtitleResult(
-      url: json['url']?.toString() ?? '',
-      language: json['language']?.toString() ?? 'Unknown',
-      name: json['name']?.toString(),
+      url: validUrl,
+      language: PluginRuntimeResult._cleanString(json['language']?.toString()) ?? 'Unknown',
+      name: PluginRuntimeResult._cleanString(json['name']?.toString()),
       headers: parsedHeaders,
     );
   }
