@@ -1340,7 +1340,7 @@ object RuntimeBridge {
                 val allItems = APIHolder.apis.flatMap { provider ->
                     @Suppress("UNCHECKED_CAST")
                     com.anymex.runtimehost.cloudstream.CloudStreamSourceMethods(provider)
-                        .search(query, page, filters)["list"] as? List<Map<String, Any?>> ?: emptyList()
+                        .search(query, page, null)["list"] as? List<Map<String, Any?>> ?: emptyList()
                 }
                 mapOf("list" to allItems, "hasNextPage" to false)
             }
