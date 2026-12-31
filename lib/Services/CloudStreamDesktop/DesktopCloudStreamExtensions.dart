@@ -252,8 +252,8 @@ class DesktopCloudStreamExtensions extends DesktopExtensionBase {
       try {
         await compute(_decodeJsonList, response.body);
 
-        repos.add(Repo(url: repoUrl, managerId: id));
-        _saveRepos(repos);
+        await saveRepo(
+            Repo(url: repoUrl, managerId: canonicalId), ItemType.anime);
         await fetchAnimeExtensions();
         return;
       } catch (e) {
@@ -279,17 +279,13 @@ class DesktopCloudStreamExtensions extends DesktopExtensionBase {
       return;
     }
 
-    repos.add(Repo(url: repoUrl, managerId: id));
-    _saveRepos(repos);
+    await saveRepo(Repo(url: repoUrl, managerId: canonicalId), ItemType.anime);
     await fetchAnimeExtensions();
   }
 
   @override
   Future<void> removeRepo(String repoUrl, ItemType type) async {
-    final repos = _loadRepos();
-    repos.removeWhere((r) => Extension.isMatchingRepoUrl(r.url, repoUrl));
-    _saveRepos(repos);
-
+    await deletePersistedRepo(repoUrl, ItemType.anime);
     purgeRepoFromAvailable(repoUrl, type);
   }
 
@@ -533,26 +529,7 @@ class DesktopCloudStreamExtensions extends DesktopExtensionBase {
     return Rx([]);
   }
 
-  List<Repo> _loadRepos() {
-    final key = 'desktopCloudstreamAnimeRepos';
-    final encoded =
-        getVal<List<String>>(key) ?? getVal<List<String>>('cloudstreamAnimeRepos');
-    if (encoded == null) return [];
-    return encoded.map((e) => Repo.fromJson(jsonDecode(e))).toList();
-  }
-
-  void _saveRepos(List<Repo> repos) {
-    final encoded = repos.map((e) => jsonEncode(e.toJson())).toList();
-    setVal('desktopCloudstreamAnimeRepos', encoded);
-    setVal('cloudstreamAnimeRepos', encoded);
-  }
-
-  @override
-  Rx<List<Repo>> getReposRx(ItemType type) {
-    final rx = super.getReposRx(type);
-    rx.value = _loadRepos();
-    return rx;
-  }
+  List<Repo> _loadRepos() => loadRepos(ItemType.anime);
 
   @override
   Set<String> schemes = {"cloudstreamrepo"};

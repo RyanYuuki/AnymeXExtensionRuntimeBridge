@@ -399,18 +399,10 @@ class MangayomiExtensions extends Extension {
     );
   }
 
-  List<Repo> _loadRepos(ItemType type) {
-    final encoded = getVal<List<String>>('$id${type.name}Repos');
-    if (encoded == null) return [];
-
-    return encoded.map((e) => Repo.fromJson(jsonDecode(e))).toList();
-  }
+  List<Repo> _loadRepos(ItemType type) => loadRepos(type);
 
   void _saveRepos(List<Repo> repos, ItemType type) {
-    setVal(
-      '$id${type.name}Repos',
-      repos.map((e) => jsonEncode(e.toJson())).toList(),
-    );
+    saveRepos(repos, type);
   }
 
   @override

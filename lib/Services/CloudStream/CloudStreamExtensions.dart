@@ -459,8 +459,8 @@ class CloudStreamExtensions extends Extension {
       try {
         await compute(_decodeJsonList, response.body);
 
-        repos.add(Repo(url: repoUrl, managerId: 'cloudstream'));
-        _saveRepos(repos);
+        await saveRepo(
+            Repo(url: repoUrl, managerId: canonicalId), ItemType.anime);
         await fetchAnimeExtensions();
         return;
       } catch (e) {
@@ -486,17 +486,13 @@ class CloudStreamExtensions extends Extension {
       return;
     }
 
-    repos.add(Repo(url: repoUrl, managerId: 'cloudstream'));
-    _saveRepos(repos);
+    await saveRepo(Repo(url: repoUrl, managerId: canonicalId), ItemType.anime);
     await fetchAnimeExtensions();
   }
 
   @override
   Future<void> removeRepo(String repoUrl, ItemType type) async {
-    final repos = _loadRepos();
-    repos.removeWhere((r) => Extension.isMatchingRepoUrl(r.url, repoUrl));
-    _saveRepos(repos);
-
+    await deletePersistedRepo(repoUrl, ItemType.anime);
     purgeRepoFromAvailable(repoUrl, type);
   }
 
@@ -512,24 +508,7 @@ class CloudStreamExtensions extends Extension {
     return Rx([]);
   }
 
-  List<Repo> _loadRepos() {
-    final key = 'cloudstreamAnimeRepos';
-    final encoded = getVal<List<String>>(key);
-    if (encoded == null) return [];
-    return encoded.map((e) => Repo.fromJson(jsonDecode(e))).toList();
-  }
-
-  void _saveRepos(List<Repo> repos) {
-    final key = 'cloudstreamAnimeRepos';
-    setVal(key, repos.map((e) => jsonEncode(e.toJson())).toList());
-  }
-
-  @override
-  Rx<List<Repo>> getReposRx(ItemType type) {
-    final repos = _loadRepos();
-    final rx = Rx<List<Repo>>(repos);
-    return rx;
-  }
+  List<Repo> _loadRepos() => loadRepos(ItemType.anime);
 
   @override
   Set<String> schemes = {"cloudstreamrepo"};

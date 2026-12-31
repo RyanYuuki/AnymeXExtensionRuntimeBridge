@@ -15,6 +15,7 @@ import '../../Runtime/DesktopExtensionBase.dart';
 import '../Aniyomi/Models/Source.dart';
 import '../AniyomiDesktop/DesktopAniyomiSourceMethods.dart';
 import '../Mangayomi/http/m_client.dart';
+import '../Shared/TachiyomiRepo.dart';
 import 'Models/Source.dart';
 
 class DesktopTsundokuSourceMethods extends DesktopAniyomiSourceMethods {
@@ -94,18 +95,14 @@ class DesktopTsundokuExtensions extends DesktopExtensionBase {
   @override
   Future<void> addRepo(String repoUrl, ItemType type) async {
     if (type != ItemType.novel) return;
-    final rx = getReposRx(type);
-    if (!rx.value.any((r) => r.url == repoUrl)) {
-      rx.value = [...rx.value, Repo(url: repoUrl, managerId: id)];
-    }
+    await saveRepo(Repo(url: repoUrl, managerId: canonicalId), type);
     await fetchNovelExtensions();
   }
 
   @override
   Future<void> removeRepo(String repoUrl, ItemType type) async {
     if (type != ItemType.novel) return;
-    final rx = getReposRx(type);
-    rx.value = rx.value.where((r) => r.url != repoUrl).toList();
+    await deletePersistedRepo(repoUrl, type);
     purgeRepoFromAvailable(repoUrl, type);
   }
 
@@ -123,9 +120,7 @@ class DesktopTsundokuExtensions extends DesktopExtensionBase {
     for (final repo in targetRepos) {
       try {
         final rawUrl = repo.url.trim();
-        final indexUrl = rawUrl.endsWith('.json')
-            ? rawUrl
-            : '${rawUrl.replaceAll(RegExp(r'/+$'), '')}/index.min.json';
+        final indexUrl = tachiyomiIndexUrl(rawUrl);
         final response = await _client.get(Uri.parse(indexUrl));
         if (response.statusCode != 200) continue;
 

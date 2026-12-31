@@ -6,12 +6,15 @@ import 'package:get/get.dart';
 
 import '../Models/Source.dart';
 import '../Settings/KvStore.dart';
+import '../Settings/RepoStore.dart';
 import 'SourceMethods.dart';
 
 abstract class Extension {
   String get id;
   String get name;
   String get icon;
+
+  String get canonicalId => RepoStore.canonicalManagerId(id);
 
   bool get supportsAnime => true;
   bool get supportsManga => true;
@@ -182,6 +185,7 @@ abstract class Extension {
   void loadCachedAvailable() {
     for (final type in ItemType.values) {
       if (!supportsType(type)) continue;
+      if (getReposRx(type).value.isEmpty) continue;
 
       final cached = loadCachedSources(type);
       if (cached.isNotEmpty) {
@@ -193,6 +197,7 @@ abstract class Extension {
   Future<void> loadCachedAvailableAsync() async {
     for (final type in ItemType.values) {
       if (!supportsType(type)) continue;
+      if (getReposRx(type).value.isEmpty) continue;
       final cached = await loadCachedSourcesAsync(type);
       if (cached.isNotEmpty) {
         getAvailableRx(type).value = cached;
@@ -235,9 +240,52 @@ abstract class Extension {
     markRepoFetched(type);
   }
 
+  List<Repo> loadRepos(ItemType type) =>
+      RepoStore.getRepos(canonicalId, type);
+
+  void loadPersistedRepos() {
+    for (final type in ItemType.values) {
+      if (!supportsType(type)) continue;
+      final repos = loadRepos(type);
+      getReposRx(type).value = repos;
+      if (repos.isEmpty) {
+        saveCachedSources(type, const [], raw: true);
+        saveCachedSources(type, const []);
+        getAvailableRx(type).value = const [];
+        getRawAvailableRx(type).value = const [];
+      }
+    }
+  }
+
+  Future<void> saveRepo(Repo repo, ItemType type) async {
+    final normalized = Repo(
+      url: repo.url.trim(),
+      name: repo.name,
+      iconUrl: Extension.resolveRepoIconUrl(
+        repo.url,
+        explicitIconUrl: repo.iconUrl,
+      ),
+      extensions: repo.extensions,
+      managerId: canonicalId,
+    );
+    await RepoStore.putRepo(normalized, type, managerId: canonicalId);
+    getReposRx(type).value = loadRepos(type);
+  }
+
+  Future<void> saveRepos(List<Repo> repos, ItemType type) async {
+    await RepoStore.replaceRepos(repos, type, managerId: canonicalId);
+    getReposRx(type).value = loadRepos(type);
+  }
+
+  Future<void> deletePersistedRepo(String repoUrl, ItemType type) async {
+    await RepoStore.deleteRepo(repoUrl, type, managerId: canonicalId);
+    getReposRx(type).value = loadRepos(type);
+  }
+
   @mustCallSuper
   Future<void> initialize() async {
     try {
+      loadPersistedRepos();
       await loadAllCachedInstalledAsync();
       await loadCachedAvailableAsync();
 

@@ -74,4 +74,5 @@ export './Services/Aidoku/AidokuHost.dart';
 export './Services/Aidoku/AidokuRuntime.dart';
 export './Services/Aidoku/AidokuSourceMethods.dart';
 export './Services/Aidoku/AidokuExtensions.dart';
+export './Settings/RepoStore.dart';
 

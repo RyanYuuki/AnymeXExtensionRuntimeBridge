@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
@@ -38,22 +37,10 @@ class KotatsuExtensions extends Extension {
 
   static const platform = MethodChannel('kotatsuExtensionBridge');
 
-  List<Repo> _loadRepos(ItemType type) {
-    final key = '$id${type.name}Repos';
-    final encoded = getVal<List<String>>(key);
-    if (encoded == null || encoded.isEmpty) return const [];
-    return encoded
-        .map((e) => Repo.fromJson(jsonDecode(e)))
-        .toSet()
-        .toList(growable: false);
-  }
+  List<Repo> _loadRepos(ItemType type) => loadRepos(type);
 
   void _saveRepos(List<Repo> repos, ItemType type) {
-    final key = '$id${type.name}Repos';
-    setVal(
-      key,
-      repos.toSet().map((e) => jsonEncode(e.toJson())).toList(growable: false),
-    );
+    saveRepos(repos, type);
   }
 
   @override

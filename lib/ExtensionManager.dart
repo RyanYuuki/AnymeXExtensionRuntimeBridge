@@ -105,6 +105,7 @@ class ExtensionManager extends GetxController {
 
   final _workers = <Worker>[];
   final _pendingAggregations = <ItemType>{};
+  final _lastInstalledSignatures = <String, String>{};
   Timer? _aggregateTimer;
 
   @override
@@ -115,6 +116,7 @@ class ExtensionManager extends GetxController {
   }
 
   Future<void> _initDefaultManagers() async {
+    await RepoStore.migrateLegacyRepos();
     await AnymeXRuntimeBridge.checkAndInitialize();
 
     await _registerAndInitializeManagers([
@@ -188,11 +190,19 @@ class ExtensionManager extends GetxController {
         listChanged = true;
 
         for (final type in ItemType.values) {
+          final sigKey = '${manager.id}_${type.name}';
+          _lastInstalledSignatures[sigKey] = _installedSignature(
+            manager.getInstalledRx(type).value,
+          );
           _workers.addAll([
             ever(
               manager.getInstalledRx(type),
               (List<Source> list) {
-                manager.saveCachedInstalled(type, list);
+                final sig = _installedSignature(list);
+                if (_lastInstalledSignatures[sigKey] != sig) {
+                  _lastInstalledSignatures[sigKey] = sig;
+                  manager.saveCachedInstalled(type, list);
+                }
                 _scheduleAggregatedUpdate(type);
               },
             ),
@@ -236,6 +246,9 @@ class ExtensionManager extends GetxController {
     }
     super.onClose();
   }
+
+  String _installedSignature(List<Source> list) =>
+      list.map((s) => '${s.id}:${s.version}:${s.hasUpdate}').join('|');
 
   void _scheduleAggregatedUpdate(ItemType type) {
     _pendingAggregations.add(type);
@@ -396,12 +409,15 @@ class ExtensionManager extends GetxController {
     return result;
   }
 
-  Extension? findById(String id) => managers.firstWhereOrNull((m) =>
-      m.id == id ||
-      m.id.toLowerCase() == id.toLowerCase() ||
-      m.name.toLowerCase() == id.toLowerCase() ||
-      (id.toLowerCase().contains('nuvio') && m.id == 'nuvio') ||
-      (id.toLowerCase().contains('strem') && m.id == 'stremio'));
+  Extension? findById(String id) {
+    final normalized = id.trim().toLowerCase();
+    if (normalized.isEmpty) return null;
+    final canonical = RepoStore.canonicalManagerId(normalized);
+    return managers.firstWhereOrNull((m) =>
+            m.id.toLowerCase() == normalized ||
+            m.canonicalId == canonical) ??
+        managers.firstWhereOrNull((m) => m.name.toLowerCase() == normalized);
+  }
 
   Future<void> addRepo(String url, ItemType type, String managerId) async {
     final manager = findById(managerId);
@@ -417,16 +433,14 @@ class ExtensionManager extends GetxController {
     if (manager == null) return;
 
     final validUrls = urls.map((u) => u.trim()).where((u) => u.isNotEmpty);
-    await Future.wait(validUrls.map((url) => manager.addRepo(url, type)));
+    for (final url in validUrls) {
+      await manager.addRepo(url, type);
+    }
     _updateAggregatedLists(type);
   }
 
   Future<void> removeRepo(Repo repo, ItemType type) async {
-    var manager = findById(repo.managerId ?? '');
-    if (manager == null) {
-      manager = managers.firstWhereOrNull((m) =>
-          m.getReposRx(type).value.any((r) => Extension.isMatchingRepoUrl(r.url, repo.url)));
-    }
+    final manager = findById(repo.managerId ?? '');
     if (manager != null) {
       await manager.removeRepo(repo.url, type);
       manager.purgeRepoFromAvailable(repo.url, type);

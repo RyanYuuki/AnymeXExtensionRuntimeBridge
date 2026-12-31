@@ -436,8 +436,8 @@ class DesktopAniyomiExtensions extends DesktopExtensionBase {
         iconUrl: Extension.resolveRepoIconUrl(repoUrl),
         managerId: id,
       );
-      final updatedRepos = List<Repo>.from(repos)..add(repo);
-      _saveRepos(updatedRepos, type);
+      await saveRepo(repo, type);
+      final updatedRepos = _loadRepos(type);
 
       final parsed = await compute(
         _parseExtensions,
@@ -462,67 +462,14 @@ class DesktopAniyomiExtensions extends DesktopExtensionBase {
   @override
   Future<void> removeRepo(String repoUrl, ItemType type) async {
     try {
-      final repos = _loadRepos(type)
-          .where((r) => !Extension.isMatchingRepoUrl(r.url, repoUrl))
-          .toList(growable: false);
-      _saveRepos(repos, type);
-      getReposRx(type).value = repos;
-
+      await deletePersistedRepo(repoUrl, type);
       purgeRepoFromAvailable(repoUrl, type);
     } catch (e) {
       Logger.log("Failed to remove repo $repoUrl: $e");
     }
   }
 
-  List<Repo> _loadRepos(ItemType type) {
-    try {
-      final newKey = 'aniyomi${type.name}Repos';
-      final oldKey = 'aniyomi${type.name}ReposV2';
-
-      final raw = getVal(newKey) ?? getVal(oldKey);
-      if (raw == null) return const [];
-
-      final repos = <Repo>[];
-      if (raw is List) {
-        for (final item in raw) {
-          try {
-            if (item is String) {
-              final trimmed = item.trim();
-              if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
-                final decoded = jsonDecode(trimmed);
-                if (decoded is Map<String, dynamic>) {
-                  repos.add(Repo.fromJson(decoded));
-                } else if (decoded is Map) {
-                  repos.add(Repo.fromJson(Map<String, dynamic>.from(decoded)));
-                }
-              } else if (trimmed.isNotEmpty) {
-                repos.add(Repo(
-                  url: trimmed,
-                  iconUrl: Extension.resolveRepoIconUrl(trimmed),
-                  managerId: id,
-                ));
-              }
-            } else if (item is Map<String, dynamic>) {
-              repos.add(Repo.fromJson(item));
-            } else if (item is Map) {
-              repos.add(Repo.fromJson(Map<String, dynamic>.from(item)));
-            }
-          } catch (_) {}
-        }
-      }
-      return repos.toSet().toList(growable: false);
-    } catch (_) {
-      return const [];
-    }
-  }
-
-  void _saveRepos(List<Repo> repos, ItemType type) {
-    final key = 'aniyomi${type.name}Repos';
-    setVal(
-      key,
-      repos.toSet().map((e) => jsonEncode(e.toJson())).toList(growable: false),
-    );
-  }
+  List<Repo> _loadRepos(ItemType type) => loadRepos(type);
 
   @override
   Future<void> installSource(Source source, {String? customPath}) async {

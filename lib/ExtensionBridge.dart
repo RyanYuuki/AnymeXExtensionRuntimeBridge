@@ -14,6 +14,7 @@ import 'Logger.dart';
 import 'Runtime/Bridge/BridgeDispatcher.dart';
 import 'Services/LnReader/JsEngine/JsEngine.dart';
 import 'Settings/KvStore.dart';
+import 'Settings/RepoStore.dart';
 
 Isar isar = AnymeXExtensionBridge.isar;
 
@@ -149,6 +150,7 @@ class AnymeXExtensionBridge {
 
   static const isarSchema = [
     KvEntrySchema,
+    RepoEntrySchema,
   ];
 
   static void Function(String log, bool show) onLog = (log, _) {

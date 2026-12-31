@@ -73,18 +73,14 @@ class ShosetsuExtensions extends Extension {
   @override
   Future<void> addRepo(String repoUrl, ItemType type) async {
     if (type != ItemType.novel) return;
-    final rx = getReposRx(type);
-    if (!rx.value.any((r) => r.url == repoUrl)) {
-      rx.value = [...rx.value, Repo(url: repoUrl, managerId: id)];
-    }
+    await saveRepo(Repo(url: repoUrl, managerId: canonicalId), type);
     await fetchNovelExtensions();
   }
 
   @override
   Future<void> removeRepo(String repoUrl, ItemType type) async {
     if (type != ItemType.novel) return;
-    final rx = getReposRx(type);
-    rx.value = rx.value.where((r) => r.url != repoUrl).toList();
+    await deletePersistedRepo(repoUrl, type);
     purgeRepoFromAvailable(repoUrl, type);
   }
 

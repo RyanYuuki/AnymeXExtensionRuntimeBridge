@@ -299,21 +299,10 @@ class LegadoExtensions extends Extension {
     return remote.compareTo(local) > 0;
   }
 
-  List<Repo> _loadRepos(ItemType type) {
-    final encoded = getVal<List<String>>('$id${type.name}Repos');
-    if (encoded == null || encoded.isEmpty) return const [];
-
-    return encoded
-        .map((e) => Repo.fromJson(jsonDecode(e)))
-        .toList(growable: false);
-  }
+  List<Repo> _loadRepos(ItemType type) => loadRepos(type);
 
   void _saveRepos(List<Repo> repos, ItemType type) {
-    final key = '$id${type.name}Repos';
-    setVal(
-      key,
-      repos.map((e) => jsonEncode(e.toJson())).toList(growable: false),
-    );
+    saveRepos(repos, type);
   }
 
   List<LegadoSource> _loadInstalled(ItemType type) {
