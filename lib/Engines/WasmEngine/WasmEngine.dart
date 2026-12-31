@@ -91,11 +91,9 @@ class WasmEngine {
     final mem = _memory;
     if (mem == null || ptr < 0 || len <= 0) return Uint8List(0);
     final view = mem.buffer.asUint8List();
-    if (ptr + len > view.length) {
-      final safeLen = (view.length - ptr).clamp(0, view.length);
-      return Uint8List.fromList(view.sublist(ptr, ptr + safeLen));
-    }
-    return Uint8List.fromList(view.sublist(ptr, ptr + len));
+    if (ptr >= view.length) return Uint8List(0);
+    final safeLen = (ptr + len > view.length) ? view.length - ptr : len;
+    return Uint8List.sublistView(view, ptr, ptr + safeLen);
   }
 
   String readUtf8(int ptr, int len) {

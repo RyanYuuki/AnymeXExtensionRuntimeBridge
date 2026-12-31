@@ -116,6 +116,17 @@ class AidokuExtensions extends Extension {
             ? rawUrl.substring(0, rawUrl.lastIndexOf('/'))
             : rawUrl.replaceAll(RegExp(r'/+$'), '');
 
+        String resolveUrl(String raw) {
+          final trimmed = raw.trim();
+          if (trimmed.isEmpty) return '';
+          if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+            return trimmed;
+          }
+          final cleanBase = baseUrl.replaceAll(RegExp(r'/+$'), '');
+          final cleanPath = trimmed.replaceAll(RegExp(r'^/+'), '');
+          return '$cleanBase/$cleanPath';
+        }
+
         final entries = decoded is List
             ? decoded
             : (decoded is Map && decoded['sources'] is List
@@ -127,20 +138,27 @@ class AidokuExtensions extends Extension {
           final map = Map<String, dynamic>.from(entry);
           final extId = map['id']?.toString() ?? '';
           final file = map['file']?.toString() ?? '';
-          final icon = map['icon']?.toString() ?? '';
-          final downloadUrl = map['downloadURL']?.toString() ??
-              (file.isNotEmpty ? '$baseUrl/$file' : '');
-          final iconUrl = icon.startsWith('http')
-              ? icon
-              : (icon.isNotEmpty ? '$baseUrl/$icon' : '');
+          final rawDownload = map['downloadURL']?.toString() ?? '';
+          final downloadUrl = resolveUrl(
+            rawDownload.isNotEmpty ? rawDownload : file,
+          );
+          final rawIcon = map['iconURL']?.toString() ?? map['icon']?.toString() ?? '';
+          final iconUrl = resolveUrl(rawIcon);
+          final langs = map['languages'];
+          final lang = map['lang']?.toString() ??
+              (langs is List && langs.isNotEmpty ? langs.first.toString() : 'en');
+          final contentRating = map['contentRating'];
+          final isNsfw = (contentRating is num && contentRating >= 2) ||
+              (map['nsfw'] is num && (map['nsfw'] as num) >= 2) ||
+              map['nsfw'] == true;
 
           allSources.add(
             AidokuSource(
               id: extId,
               name: map['name']?.toString() ?? extId,
-              lang: map['lang']?.toString() ?? 'en',
-              isNsfw: (map['nsfw'] is num && (map['nsfw'] as num) >= 2) ||
-                  map['nsfw'] == true,
+              baseUrl: map['baseURL']?.toString() ?? '',
+              lang: lang,
+              isNsfw: isNsfw,
               iconUrl: iconUrl,
               version: map['version']?.toString() ?? '1',
               aixUrl: downloadUrl,
@@ -247,9 +265,9 @@ class AidokuExtensions extends Extension {
     }
     if (!ids.contains(extId)) {
       ids.add(extId);
-      setVal(_installedIdsKey, jsonEncode(ids));
+      await KvStore.set(_installedIdsKey, jsonEncode(ids));
     }
-    setVal('aidoku_ext_$extId', jsonEncode(installed.toJson()));
+    await KvStore.set('aidoku_ext_$extId', jsonEncode(installed.toJson()));
 
     await fetchInstalledMangaExtensions();
   }
@@ -274,10 +292,10 @@ class AidokuExtensions extends Extension {
             .map((e) => e.toString())
             .where((e) => e != extId)
             .toList();
-        setVal(_installedIdsKey, jsonEncode(ids));
+        await KvStore.set(_installedIdsKey, jsonEncode(ids));
       } catch (_) {}
     }
-    setVal('aidoku_ext_$extId', '');
+    await KvStore.set('aidoku_ext_$extId', '');
 
     await fetchInstalledMangaExtensions();
   }
@@ -285,5 +303,16 @@ class AidokuExtensions extends Extension {
   @override
   Future<void> updateSource(Source source) async {
     await installSource(source);
+  }
+
+  @override
+  Set<String> get schemes => const {'aidoku'};
+
+  @override
+  void handleSchemes(Uri uri) {
+    final repoUrl = uri.queryParameters['url']?.trim();
+    if (repoUrl != null && repoUrl.isNotEmpty) {
+      unawaited(addRepo(repoUrl, ItemType.manga));
+    }
   }
 }

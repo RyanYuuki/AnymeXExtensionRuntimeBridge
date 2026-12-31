@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import '../../Engines/WasmEngine/WasmEngine.dart';
 import '../../Logger.dart';
 import '../../Settings/KvStore.dart';
+import '../Mangayomi/http/m_client.dart';
 
 class AidokuNetRequest {
   String url = '';
@@ -21,14 +22,40 @@ class AidokuNetRequest {
 
 class AidokuHost {
   final String sourceId;
-  final http.Client _http = http.Client();
+  final Future<Map<String, dynamic>> Function(
+    String method,
+    String url,
+    Map<String, String> headers,
+    Uint8List? body,
+  )? netSendHandler;
+  final Future<dynamic> Function(String key)? defaultsGetHandler;
+  final void Function(String key, dynamic value)? defaultsSetHandler;
+  final void Function(String message)? logHandler;
+
+  http.Client? _httpClient;
+  http.Client get _http => _httpClient ??= MClient.init();
   WasmEngine? engine;
 
   int _nextRid = 1;
   final Map<int, dynamic> _objects = {};
   final Map<int, AidokuNetRequest> _requests = {};
 
-  AidokuHost(this.sourceId);
+  AidokuHost(
+    this.sourceId, {
+    this.netSendHandler,
+    this.defaultsGetHandler,
+    this.defaultsSetHandler,
+    this.logHandler,
+  });
+
+  void _log(String message) {
+    final handler = logHandler;
+    if (handler != null) {
+      handler(message);
+    } else {
+      Logger.log(message);
+    }
+  }
 
   int store(dynamic value) {
     if (value == null) return -1;
@@ -59,12 +86,12 @@ class AidokuHost {
     return {
       'env': {
         'abort': (List<Object?> args) {
-          Logger.log('Aidoku[$sourceId] Wasm abort');
+          _log('Aidoku[$sourceId] Wasm abort');
           return null;
         },
         'print': (List<Object?> args) {
           final msg = readStr(_asInt(args[0]), _asInt(args[1]));
-          Logger.log('Aidoku[$sourceId]: $msg');
+          _log('Aidoku[$sourceId]: $msg');
           return null;
         },
         'sleep': (List<Object?> args) async {
@@ -84,6 +111,40 @@ class AidokuHost {
         'destroy': (List<Object?> args) {
           remove(_asInt(args[0]));
           return null;
+        },
+        'buffer_len': (List<Object?> args) {
+          final v = get(_asInt(args[0]));
+          if (v is Uint8List) return v.length;
+          if (v is String) return utf8.encode(v).length;
+          return -1;
+        },
+        'read_buffer': (List<Object?> args) {
+          final v = get(_asInt(args[0]));
+          final Uint8List bytes;
+          if (v is Uint8List) {
+            bytes = v;
+          } else if (v is String) {
+            bytes = Uint8List.fromList(utf8.encode(v));
+          } else {
+            return -1;
+          }
+          final size = _asInt(args[2]);
+          if (size > bytes.length) return -3;
+          engine?.writeBytes(
+            _asInt(args[1]),
+            size == bytes.length ? bytes : Uint8List.sublistView(bytes, 0, size),
+          );
+          return 0;
+        },
+        'current_date': (List<Object?> args) =>
+            DateTime.now().millisecondsSinceEpoch / 1000.0,
+        'utc_offset': (List<Object?> args) =>
+            -DateTime.now().timeZoneOffset.inSeconds,
+        'parse_date': (List<Object?> args) {
+          final str = readStr(_asInt(args[0]), _asInt(args[1]));
+          final parsed = DateTime.tryParse(str);
+          if (parsed == null) return -5.0;
+          return parsed.millisecondsSinceEpoch / 1000.0;
         },
         'create_null': (List<Object?> args) => -1,
         'create_int': (List<Object?> args) => store(_asInt(args[0])),
@@ -116,7 +177,10 @@ class AidokuHost {
           if (v is! String) return null;
           final bytes = Uint8List.fromList(utf8.encode(v));
           final len = _asInt(args[2]).clamp(0, bytes.length);
-          engine?.writeBytes(_asInt(args[1]), bytes.sublist(0, len));
+          engine?.writeBytes(
+            _asInt(args[1]),
+            len == bytes.length ? bytes : Uint8List.sublistView(bytes, 0, len),
+          );
           return null;
         },
         'read_int': (List<Object?> args) {
@@ -276,7 +340,7 @@ class AidokuHost {
       'net': {
         'init': (List<Object?> args) {
           final methodIdx = _asInt(args[0]);
-          const methods = ['GET', 'POST', 'HEAD', 'PUT', 'DELETE'];
+          const methods = ['GET', 'POST', 'PUT', 'HEAD', 'DELETE', 'PATCH', 'OPTIONS', 'CONNECT', 'TRACE'];
           final req = AidokuNetRequest()
             ..method = methodIdx >= 0 && methodIdx < methods.length ? methods[methodIdx] : 'GET';
           final rid = store(req);
@@ -285,7 +349,40 @@ class AidokuHost {
         },
         'send': (List<Object?> args) async {
           final req = _requests[_asInt(args[0])];
-          if (req == null || req.url.isEmpty) return null;
+          if (req == null || req.url.isEmpty) return -1;
+          final handler = netSendHandler;
+          if (handler != null) {
+            try {
+              final result = await handler(
+                req.method,
+                req.url,
+                req.headers,
+                req.body,
+              );
+              req.statusCode = (result['statusCode'] as num?)?.toInt() ?? 500;
+              final rawBytes = result['bodyBytes'];
+              if (rawBytes is Uint8List) {
+                req.responseBytes = rawBytes;
+              } else if (rawBytes is List<int>) {
+                req.responseBytes = Uint8List.fromList(rawBytes);
+              } else {
+                req.responseBytes = Uint8List(0);
+              }
+              final rawHeaders = result['headers'];
+              if (rawHeaders is Map) {
+                req.responseHeaders = rawHeaders.map(
+                  (k, v) => MapEntry(k.toString(), v.toString()),
+                );
+              } else {
+                req.responseHeaders = {};
+              }
+              return (result['code'] as num?)?.toInt() ?? 0;
+            } catch (e) {
+              _log('Aidoku[$sourceId] net.send error: $e');
+              req.statusCode = 500;
+              return -10;
+            }
+          }
           try {
             final httpReq = http.Request(req.method, Uri.parse(req.url));
             httpReq.headers.addAll(req.headers);
@@ -301,36 +398,43 @@ class AidokuHost {
             req.statusCode = resp.statusCode;
             req.responseBytes = resp.bodyBytes;
             req.responseHeaders = resp.headers;
+            return 0;
           } catch (e) {
-            Logger.log('Aidoku[$sourceId] net.send error: $e');
+            _log('Aidoku[$sourceId] net.send error: $e');
             req.statusCode = 500;
+            return -10;
           }
-          return null;
         },
         'close': (List<Object?> args) {
           remove(_asInt(args[0]));
-          return null;
+          return 0;
         },
         'set_url': (List<Object?> args) {
-          _requests[_asInt(args[0])]?.url = readStr(_asInt(args[1]), _asInt(args[2]));
-          return null;
+          final req = _requests[_asInt(args[0])];
+          if (req == null) return -1;
+          req.url = readStr(_asInt(args[1]), _asInt(args[2]));
+          return 0;
         },
         'set_header': (List<Object?> args) {
+          final req = _requests[_asInt(args[0])];
+          if (req == null) return -1;
           final k = readStr(_asInt(args[1]), _asInt(args[2]));
           final v = readStr(_asInt(args[3]), _asInt(args[4]));
-          _requests[_asInt(args[0])]?.headers[k] = v;
-          return null;
+          req.headers[k] = v;
+          return 0;
         },
         'set_body': (List<Object?> args) {
+          final req = _requests[_asInt(args[0])];
+          if (req == null) return -1;
           final ptr = _asInt(args[1]);
           final len = _asInt(args[2]);
           if (engine != null && len > 0) {
-            _requests[_asInt(args[0])]?.body = engine!.readBytes(ptr, len);
+            req.body = Uint8List.fromList(engine!.readBytes(ptr, len));
           }
-          return null;
+          return 0;
         },
-        'set_rate_limit': (List<Object?> args) => null,
-        'set_rate_limit_period': (List<Object?> args) => null,
+        'set_rate_limit': (List<Object?> args) => 0,
+        'set_rate_limit_period': (List<Object?> args) => 0,
         'get_url': (List<Object?> args) {
           final req = _requests[_asInt(args[0])];
           return req != null ? store(req.url) : -1;
@@ -338,12 +442,35 @@ class AidokuHost {
         'get_data_size': (List<Object?> args) {
           return _requests[_asInt(args[0])]?.responseBytes.length ?? 0;
         },
+        'data_len': (List<Object?> args) {
+          final req = _requests[_asInt(args[0])];
+          if (req == null) return -1;
+          return req.responseBytes.length;
+        },
         'get_data': (List<Object?> args) {
           final req = _requests[_asInt(args[0])];
-          if (req == null) return null;
+          if (req == null) return -1;
           final len = _asInt(args[2]).clamp(0, req.responseBytes.length);
-          engine?.writeBytes(_asInt(args[1]), req.responseBytes.sublist(0, len));
-          return null;
+          engine?.writeBytes(
+            _asInt(args[1]),
+            len == req.responseBytes.length
+                ? req.responseBytes
+                : Uint8List.sublistView(req.responseBytes, 0, len),
+          );
+          return 0;
+        },
+        'read_data': (List<Object?> args) {
+          final req = _requests[_asInt(args[0])];
+          if (req == null) return -1;
+          final size = _asInt(args[2]);
+          if (size > req.responseBytes.length) return -11;
+          engine?.writeBytes(
+            _asInt(args[1]),
+            size == req.responseBytes.length
+                ? req.responseBytes
+                : Uint8List.sublistView(req.responseBytes, 0, size),
+          );
+          return 0;
         },
         'get_header': (List<Object?> args) {
           final req = _requests[_asInt(args[0])];
@@ -500,7 +627,7 @@ class AidokuHost {
         'remove': (List<Object?> args) {
           final node = get(_asInt(args[0]));
           if (node is dom.Element) node.remove();
-          return null;
+          return 0;
         },
       },
       'json': {
@@ -515,15 +642,24 @@ class AidokuHost {
         },
       },
       'defaults': {
-        'get': (List<Object?> args) {
+        'get': (List<Object?> args) async {
           final key = readStr(_asInt(args[0]), _asInt(args[1]));
-          final val = getVal<dynamic>('aidoku_pref_${sourceId}_$key');
+          final getter = defaultsGetHandler;
+          final val = getter != null
+              ? await getter(key)
+              : getVal<dynamic>('aidoku_pref_${sourceId}_$key');
           return val != null ? store(val) : -1;
         },
         'set': (List<Object?> args) {
           final key = readStr(_asInt(args[0]), _asInt(args[1]));
-          setVal('aidoku_pref_${sourceId}_$key', get(_asInt(args[2])));
-          return null;
+          final value = get(_asInt(args[2]));
+          final setter = defaultsSetHandler;
+          if (setter != null) {
+            setter(key, value);
+          } else {
+            setVal('aidoku_pref_${sourceId}_$key', value);
+          }
+          return 0;
         },
       },
     };

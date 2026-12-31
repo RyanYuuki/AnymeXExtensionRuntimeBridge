@@ -10,6 +10,7 @@ import 'Services/CloudStream/CloudStreamExtensions.dart';
 import 'Services/Mangayomi/MangayomiExtensions.dart';
 import 'Services/Sora/Models/Source.dart';
 import 'Services/Sora/SoraExtensions.dart';
+import 'Network/SharedHttpClient.dart';
 import 'Settings/KvStore.dart';
 import 'anymex_extension_runtime_bridge.dart';
 import 'Logger.dart';
@@ -28,6 +29,7 @@ class ExtensionManager extends GetxController {
     'mihon',
     'lnreader',
     'kotatsu',
+    'aidoku',
   };
 
   static const String _disabledManagersKey = 'disabled_extension_managers';
@@ -297,6 +299,9 @@ class ExtensionManager extends GetxController {
       return;
     }
 
+    SharedHttpClient.clearCache();
+    StremioHttpClient.clearCache();
+
     const batchSize = 3;
     final list = managers.toList();
     for (var i = 0; i < list.length; i += batchSize) {
@@ -339,6 +344,8 @@ class ExtensionManager extends GetxController {
       futures.add(_refreshInstalledForType(manager, type));
     }
     if (refreshAvailableSource) {
+      SharedHttpClient.clearCache();
+      StremioHttpClient.clearCache();
       futures.add(_refreshAvailableForType(manager, type));
     }
 
