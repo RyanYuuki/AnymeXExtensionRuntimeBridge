@@ -11,6 +11,7 @@ import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.security.MessageDigest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 
@@ -30,6 +31,12 @@ object RuntimeLoader {
     ) : DexClassLoader(dexPath, optimizedDirectory, librarySearchPath, parent) {
 
         private val systemClassLoader: ClassLoader? = getSystemClassLoader()
+        private val parentHasKotlinReflect: Boolean = try {
+            parent.loadClass("kotlin.reflect.jvm.internal.ReflectionFactoryImpl")
+            true
+        } catch (_: Throwable) {
+            false
+        }
 
         private fun shouldDelegateToParent(name: String?): Boolean {
             if (name == null) return false
@@ -37,6 +44,7 @@ object RuntimeLoader {
                 name.startsWith("androidx.") ||
                 name.startsWith("java.") ||
                 name.startsWith("javax.") ||
+                (parentHasKotlinReflect && name.startsWith("kotlin.")) ||
                 name.startsWith("io.flutter.") ||
                 name.startsWith("com.ryan.runtimebridge.")
         }
@@ -279,6 +287,19 @@ object RuntimeLoader {
         return extractNativeLibrariesFallback(context, apkFile, matchedAbi, apkUpdated)
     }
 
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(8192)
+        file.inputStream().use { input ->
+            var read = input.read(buffer)
+            while (read != -1) {
+                digest.update(buffer, 0, read)
+                read = input.read(buffer)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
     @SuppressLint("SetWorldReadable")
     fun loadRuntime(
         context: Context,
@@ -295,9 +316,16 @@ object RuntimeLoader {
         }
 
         val dst = File(privateDir, externalFile.name)
+        val hashFile = File(privateDir, "${externalFile.name}.sha256")
+        val externalHash = sha256(externalFile)
+        val storedHash = try {
+            if (hashFile.exists()) hashFile.readText().trim() else null
+        } catch (_: Exception) {
+            null
+        }
         val shouldCopy = !dst.exists() ||
                 externalFile.length() != dst.length() ||
-                externalFile.lastModified() != dst.lastModified()
+                storedHash != externalHash
 
         if (shouldCopy) {
             val tmp = File(privateDir, "${externalFile.name}.tmp")
@@ -319,10 +347,23 @@ object RuntimeLoader {
                 }
                 tmp.delete()
             }
+            try {
+                val tmpHash = File(privateDir, "${externalFile.name}.sha256.tmp")
+                tmpHash.writeText(externalHash)
+                if (hashFile.exists()) hashFile.delete()
+                if (!tmpHash.renameTo(hashFile)) {
+                    hashFile.writeText(externalHash)
+                    tmpHash.delete()
+                }
+            } catch (_: Exception) {}
             val optimizedDir = File(context.codeCacheDir, "plugin_opt")
             if (optimizedDir.exists()) {
                 optimizedDir.deleteRecursively()
                 optimizedDir.mkdirs()
+            }
+            val oatDir = File(privateDir, "oat")
+            if (oatDir.exists()) {
+                oatDir.deleteRecursively()
             }
         }
 

@@ -758,7 +758,11 @@ class AnymexExtensionRuntimeBridgePlugin : FlutterPlugin, ActivityAware {
                         val pluginName = call.argument<String>("pluginName") ?: ""
                         val settingsActivity = activity ?: ctx
                         withContext(Dispatchers.Main) {
-                            call("csOpenSettings", settingsActivity, pluginName)
+                            try {
+                                call("csOpenSettings", settingsActivity, pluginName)
+                            } catch (e: LinkageError) {
+                                throw IllegalStateException("CloudStream settings require an updated Runtime Host APK: ${e.message}", e)
+                            }
                         }
                     }
                     else -> { withContext(Dispatchers.Main) { result.notImplemented() }; return@launch }

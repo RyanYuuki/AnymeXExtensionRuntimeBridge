@@ -1223,6 +1223,29 @@ object RuntimeBridge {
         return null
     }
 
+    @Volatile
+    private var runtimeAssetsAdded = false
+
+    private fun ensureRuntimeAssetsAdded(context: Context) {
+        if (runtimeAssetsAdded) return
+        val pluginsDir = File(context.filesDir, "plugins")
+        val hostApk = File(pluginsDir, "anymex_runtime_host.apk").takeIf { it.exists() }
+            ?: pluginsDir.listFiles()?.firstOrNull { it.name.contains("runtime_host") && it.name.endsWith(".apk") }
+            ?: return
+        try {
+            val addAssetPath = android.content.res.AssetManager::class.java.getMethod(
+                "addAssetPath",
+                String::class.java
+            )
+            val cookie = addAssetPath.invoke(context.assets, hostApk.absolutePath) as? Int ?: 0
+            if (cookie > 0) {
+                runtimeAssetsAdded = true
+            }
+        } catch (e: Throwable) {
+            Log.e(TAG, "Failed to add runtime host assets to context", e)
+        }
+    }
+
     fun csOpenSettings(context: Context, pluginName: String): Boolean {
         val meta = csMetadataRegistry[pluginName] ?: return false
         val pluginInstance = PluginManager.plugins[meta.sourcePlugin]
@@ -1237,6 +1260,7 @@ object RuntimeBridge {
 
         val hostActivity = resolveActivity(context)
         val themeTarget = hostActivity ?: act
+        ensureRuntimeAssetsAdded(themeTarget)
         val themePkg = themeTarget.packageName
         val matId = themeTarget.resources.getIdentifier(
             "Theme.MaterialComponents.DayNight.NoActionBar",
@@ -1258,6 +1282,9 @@ object RuntimeBridge {
 
         try {
             openSettingsFn(act)
+        } catch (e: LinkageError) {
+            Log.e(TAG, "csOpenSettings linkage error for $pluginName", e)
+            throw IllegalStateException("CloudStream settings require an updated Runtime Host APK: ${e.message}", e)
         } catch (e: Throwable) {
             Log.e(TAG, "csOpenSettings failed for $pluginName", e)
             throw e
