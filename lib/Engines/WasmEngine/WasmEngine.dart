@@ -35,7 +35,8 @@ class WasmEngine {
       final ns = imports.putIfAbsent(desc.module, () => {});
       if (!ns.containsKey(desc.name)) {
         if (desc.kind == ImportExportKind.function) {
-          ns[desc.name] = ImportExportKind.function((List<Object?> args) => 0);
+          final fallback = _defaultImportFallback(desc.module, desc.name);
+          ns[desc.name] = ImportExportKind.function(fallback);
         } else if (desc.kind == ImportExportKind.memory) {
           final mem = Memory(const MemoryDescriptor(initial: 16));
           ns[desc.name] = ImportExportKind.memory(mem);
@@ -101,13 +102,26 @@ class WasmEngine {
     return utf8.decode(readBytes(ptr, len), allowMalformed: true);
   }
 
+  static WasmFunction _defaultImportFallback(String module, String name) {
+    if (module == 'js') {
+      return (List<Object?> args) => -2;
+    }
+    if (module == 'canvas' &&
+        (name == 'get_image_width' || name == 'get_image_height')) {
+      return (List<Object?> args) => 0.0;
+    }
+    return (List<Object?> args) => -1;
+  }
+
   void writeBytes(int ptr, Uint8List data) {
     final mem = _memory;
-    if (mem == null || ptr < 0) return;
+    if (mem == null || ptr < 0 || data.isEmpty) return;
     final view = mem.buffer.asUint8List();
-    if (ptr + data.length <= view.length) {
-      view.setRange(ptr, ptr + data.length, data);
-    }
+    if (ptr >= view.length) return;
+    final safeLen = (ptr + data.length > view.length)
+        ? view.length - ptr
+        : data.length;
+    view.setRange(ptr, ptr + safeLen, data);
   }
 
   int readInt32(int ptr) {

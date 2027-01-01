@@ -66,7 +66,12 @@ class AidokuRuntime {
           break;
         case 'defaults_set':
           final key = message['key']?.toString() ?? '';
-          setVal('aidoku_pref_${sourceId}_$key', message['value']);
+          final val = message['value'];
+          if (val == null) {
+            await KvStore.remove('aidoku_pref_${sourceId}_$key');
+          } else {
+            await KvStore.set('aidoku_pref_${sourceId}_$key', val);
+          }
           break;
         case 'defaults_get':
           final id = message['id'] as int;
@@ -111,7 +116,7 @@ class AidokuRuntime {
     try {
       final httpReq = http.Request(method, Uri.parse(url));
       httpReq.headers.addAll(headers);
-      if (!httpReq.headers.containsKey('User-Agent')) {
+      if (!httpReq.headers.keys.any((k) => k.toLowerCase() == 'user-agent')) {
         httpReq.headers['User-Agent'] =
             'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36';
       }
@@ -123,6 +128,7 @@ class AidokuRuntime {
       return {
         'code': 0,
         'statusCode': resp.statusCode,
+        'finalUrl': resp.request?.url.toString() ?? url,
         'bodyBytes': resp.bodyBytes,
         'headers': resp.headers,
       };
@@ -167,14 +173,26 @@ class AidokuRuntime {
     return {'manga': <dynamic>[], 'hasMore': false};
   }
 
-  Future<Map<String, dynamic>> getMangaDetails(String mangaId) async {
-    final res = await _invoke('getMangaDetails', {'mangaId': mangaId});
+  Future<Map<String, dynamic>> getMangaDetails(
+    String mangaId, {
+    String title = '',
+  }) async {
+    final res = await _invoke(
+      'getMangaDetails',
+      {'mangaId': mangaId, 'title': title},
+    );
     if (res is Map) return Map<String, dynamic>.from(res);
     return {'id': mangaId};
   }
 
-  Future<List<Map<String, dynamic>>> getChapterList(String mangaId) async {
-    final res = await _invoke('getChapterList', {'mangaId': mangaId});
+  Future<List<Map<String, dynamic>>> getChapterList(
+    String mangaId, {
+    String title = '',
+  }) async {
+    final res = await _invoke(
+      'getChapterList',
+      {'mangaId': mangaId, 'title': title},
+    );
     if (res is List) {
       return res
           .whereType<Map>()
@@ -214,6 +232,8 @@ class AidokuRuntime {
     _readyCompleter = null;
     _isolate?.kill(priority: Isolate.immediate);
     _isolate = null;
+    _httpClient?.close();
+    _httpClient = null;
   }
 }
 
@@ -291,11 +311,23 @@ Future<void> _aidokuWorkerMain(Map<String, dynamic> init) async {
   }
 
   Future<Uint8List?> readV8Result(WasmEngine inst, int ptr) async {
-    if (ptr <= 0) return null;
+    if (ptr == -1) return null;
+    if (ptr < 0) {
+      throw StateError('Aidoku Wasm call failed with code $ptr');
+    }
+    if (ptr == 0) return null;
     try {
-      final totalLen = inst.readInt32(ptr);
-      if (totalLen <= 8) return Uint8List(0);
-      return inst.readBytes(ptr + 8, totalLen - 8);
+      final len = inst.readInt32(ptr);
+      if (len == -1) {
+        final total = inst.readInt32(ptr + 8);
+        if (total > 12) {
+          final msg = utf8.decode(inst.readBytes(ptr + 12, total - 12), allowMalformed: true);
+          throw StateError(msg);
+        }
+        throw StateError('Aidoku Wasm returned error');
+      }
+      if (len <= 8) return Uint8List(0);
+      return inst.readBytes(ptr + 8, len - 8);
     } finally {
       try {
         await inst.call('free_result', [ptr]);
@@ -309,7 +341,9 @@ Future<void> _aidokuWorkerMain(Map<String, dynamic> init) async {
       if (!inst.hasExport('get_search_manga_list')) {
         return {'manga': <dynamic>[], 'hasMore': false};
       }
-      final queryRid = host.store(Uint8List.fromList(utf8.encode(query)));
+      final queryRid = query.isNotEmpty
+          ? host.store(Uint8List.fromList(utf8.encode(query)))
+          : -1;
       final filtersRid = host.store(PostcardEncoder.encodeEmptyFilters());
       try {
         final ptr = (await inst.call(
@@ -324,7 +358,7 @@ Future<void> _aidokuWorkerMain(Map<String, dynamic> init) async {
         log('Aidoku v8 get_search_manga_list failed for $sourceId: $e');
         return {'manga': <dynamic>[], 'hasMore': false};
       } finally {
-        host.remove(queryRid);
+        if (queryRid >= 0) host.remove(queryRid);
         host.remove(filtersRid);
       }
     }
@@ -385,11 +419,14 @@ Future<void> _aidokuWorkerMain(Map<String, dynamic> init) async {
         : {'manga': <dynamic>[], 'hasMore': false};
   }
 
-  Future<Map<String, dynamic>> doGetMangaDetails(String mangaId) async {
+  Future<Map<String, dynamic>> doGetMangaDetails(
+    String mangaId, {
+    String title = '',
+  }) async {
     final inst = await ensureLoaded();
     if (isV8) {
       final mangaRid = host.store(
-        PostcardEncoder.encodeManga({'key': mangaId, 'title': ''}),
+        PostcardEncoder.encodeManga({'key': mangaId, 'title': title}),
       );
       try {
         final ptr = (await inst.call('get_manga_update', [mangaRid, 1, 1]))
@@ -425,13 +462,16 @@ Future<void> _aidokuWorkerMain(Map<String, dynamic> init) async {
     return res is Map ? Map<String, dynamic>.from(res) : {'id': mangaId};
   }
 
-  Future<List<Map<String, dynamic>>> doGetChapterList(String mangaId) async {
+  Future<List<Map<String, dynamic>>> doGetChapterList(
+    String mangaId, {
+    String title = '',
+  }) async {
     final inst = await ensureLoaded();
     if (isV8) {
-      final cached = v8ChapterCache.remove(mangaId);
+      final cached = v8ChapterCache[mangaId];
       if (cached != null) return cached;
       final mangaRid = host.store(
-        PostcardEncoder.encodeManga({'key': mangaId, 'title': ''}),
+        PostcardEncoder.encodeManga({'key': mangaId, 'title': title}),
       );
       try {
         final ptr = (await inst.call('get_manga_update', [mangaRid, 0, 1]))
@@ -441,10 +481,12 @@ Future<void> _aidokuWorkerMain(Map<String, dynamic> init) async {
         final decoded = PostcardDecoder.decodeManga(payload);
         final chapters = decoded['chapters'];
         if (chapters is List) {
-          return chapters
+          final list = chapters
               .whereType<Map>()
               .map((e) => Map<String, dynamic>.from(e))
               .toList();
+          v8ChapterCache[mangaId] = list;
+          return list;
         }
         return [];
       } catch (e) {
@@ -480,18 +522,62 @@ Future<void> _aidokuWorkerMain(Map<String, dynamic> init) async {
     final inst = await ensureLoaded();
     if (isV8) {
       if (!inst.hasExport('get_page_list')) return [];
+      final cachedChapters = v8ChapterCache[mangaId];
+      Map<String, dynamic> chapterMap = {'key': chapterId};
+      if (cachedChapters != null) {
+        for (final c in cachedChapters) {
+          if (c['key']?.toString() == chapterId || c['id']?.toString() == chapterId) {
+            chapterMap = c;
+            break;
+          }
+        }
+      }
       final mangaRid = host.store(
         PostcardEncoder.encodeManga({'key': mangaId, 'title': ''}),
       );
       final chRid = host.store(
-        PostcardEncoder.encodeChapter({'key': chapterId}),
+        PostcardEncoder.encodeChapter(chapterMap),
       );
       try {
         final ptr = (await inst.call('get_page_list', [mangaRid, chRid]))
             as int? ?? -1;
         final payload = await readV8Result(inst, ptr);
         if (payload == null || payload.isEmpty) return [];
-        return PostcardDecoder.decodePageList(payload);
+        final pages = PostcardDecoder.decodePageList(payload);
+        if (inst.hasExport('get_image_request')) {
+          for (final page in pages) {
+            final url = page['url']?.toString() ?? '';
+            if (url.isEmpty) continue;
+            final urlRid = host.store(Uint8List.fromList(utf8.encode(url)));
+            final ctxMap = page['context'] is Map
+                ? Map<String, String>.from(
+                    (page['context'] as Map).map((k, v) => MapEntry(k.toString(), v.toString())),
+                  )
+                : <String, String>{};
+            final ctxRid = ctxMap.isNotEmpty
+                ? host.store(PostcardEncoder.encodeStringMap(ctxMap))
+                : -1;
+            try {
+              final reqPtr = (await inst.call('get_image_request', [urlRid, ctxRid])) as int? ?? -1;
+              final reqPayload = await readV8Result(inst, reqPtr);
+              if (reqPayload != null && reqPayload.isNotEmpty) {
+                final dec = PostcardDecoder(reqPayload);
+                final reqUrl = dec.readString();
+                final reqHeaders = dec.readOption<Map<String, String>>(dec.readStringMap);
+                if (reqUrl.isNotEmpty) page['url'] = reqUrl;
+                if (reqHeaders != null && reqHeaders.isNotEmpty) {
+                  page['context'] = reqHeaders;
+                  page['headers'] = reqHeaders;
+                }
+              }
+            } catch (_) {
+            } finally {
+              host.remove(urlRid);
+              if (ctxRid >= 0) host.remove(ctxRid);
+            }
+          }
+        }
+        return pages;
       } catch (e) {
         log('Aidoku v8 get_page_list failed for $sourceId: $e');
         return [];
@@ -551,10 +637,16 @@ Future<void> _aidokuWorkerMain(Map<String, dynamic> init) async {
           );
           break;
         case 'getMangaDetails':
-          data = await doGetMangaDetails(args['mangaId']?.toString() ?? '');
+          data = await doGetMangaDetails(
+            args['mangaId']?.toString() ?? '',
+            title: args['title']?.toString() ?? '',
+          );
           break;
         case 'getChapterList':
-          data = await doGetChapterList(args['mangaId']?.toString() ?? '');
+          data = await doGetChapterList(
+            args['mangaId']?.toString() ?? '',
+            title: args['title']?.toString() ?? '',
+          );
           break;
         case 'getPageList':
           data = await doGetPageList(

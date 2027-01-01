@@ -23,13 +23,17 @@ class AidokuSourceMethods extends SourceMethods {
       for (final item in rawList) {
         if (item is! Map) continue;
         final m = Map<String, dynamic>.from(item);
+        final key = m['id']?.toString() ?? m['url']?.toString() ?? '';
+        final title = m['title']?.toString() ?? '';
+        if (key.isEmpty || title.trim().isEmpty) continue;
         list.add(XMedia(
-          title: m['title']?.toString() ?? '',
-          url: m['id']?.toString() ?? m['url']?.toString() ?? '',
+          title: title,
+          url: key,
           cover: m['cover']?.toString() ?? '',
           description: m['description']?.toString(),
           author: m['author']?.toString(),
           artist: m['artist']?.toString(),
+          status: _mapStatus(m['status']),
         ));
       }
     }
@@ -37,6 +41,17 @@ class AidokuSourceMethods extends SourceMethods {
       list: list,
       hasNextPage: res['hasMore'] == true,
     );
+  }
+
+  static int? _mapStatus(Object? raw) {
+    if (raw is! num) return null;
+    return switch (raw.toInt()) {
+      1 => 0,
+      2 => 1,
+      3 => 3,
+      4 => 2,
+      _ => null,
+    };
   }
 
   @override
@@ -68,16 +83,19 @@ class AidokuSourceMethods extends SourceMethods {
   @override
   Future<XMedia> getDetail(XMedia media, {SourceParams? parameters}) async {
     final mangaId = media.url ?? '';
-    final details = await _rt.getMangaDetails(mangaId);
-    final chaptersRaw = await _rt.getChapterList(mangaId);
+    final details = await _rt.getMangaDetails(mangaId, title: media.title ?? '');
+    final chaptersRaw = await _rt.getChapterList(mangaId, title: media.title ?? '');
 
-    final episodes = chaptersRaw.map((c) {
+    final episodes = chaptersRaw
+        .where((c) => c['locked'] != true)
+        .map((c) {
       return XEpisode(
         name: c['name']?.toString() ?? 'Chapter',
         url: c['id']?.toString() ?? c['url']?.toString() ?? '',
         episodeNumber: c['episode_number']?.toString() ?? '0',
         scanlator: c['scanlator']?.toString(),
         dateUpload: c['date_upload']?.toString(),
+        thumbnail: c['thumbnail']?.toString(),
         description: mangaId,
       );
     }).toList();
@@ -97,6 +115,7 @@ class AidokuSourceMethods extends SourceMethods {
       description: details['description']?.toString() ?? media.description,
       author: details['author']?.toString() ?? media.author,
       artist: details['artist']?.toString() ?? media.artist,
+      status: _mapStatus(details['status']) ?? media.status,
       genre: genre,
       episodes: episodes,
     );
@@ -108,10 +127,18 @@ class AidokuSourceMethods extends SourceMethods {
     final mangaId = episode.description ?? '';
     final chapterId = episode.url ?? '';
     final pages = await _rt.getPageList(mangaId, chapterId);
-    return pages
-        .map((p) => PageUrl(p['url']?.toString() ?? ''))
-        .where((p) => p.url.isNotEmpty)
-        .toList();
+    final result = <PageUrl>[];
+    for (final p in pages) {
+      final url = p['url']?.toString() ?? '';
+      if (url.isEmpty) continue;
+      final rawCtx = p['context'] ?? p['headers'];
+      Map<String, String>? headers;
+      if (rawCtx is Map && rawCtx.isNotEmpty) {
+        headers = rawCtx.map((k, v) => MapEntry(k.toString(), v.toString()));
+      }
+      result.add(PageUrl(url, headers: headers));
+    }
+    return result;
   }
 
   @override

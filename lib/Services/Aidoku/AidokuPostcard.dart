@@ -16,11 +16,15 @@ class PostcardEncoder {
 
   void writeVarInt(int value) {
     var v = value;
-    while (v >= 0x80) {
-      _builder.addByte((v & 0x7F) | 0x80);
+    while (true) {
+      final b = v & 0x7F;
       v = v >>> 7;
+      if (v == 0) {
+        _builder.addByte(b);
+        return;
+      }
+      _builder.addByte(b | 0x80);
     }
-    _builder.addByte(v & 0x7F);
   }
 
   void writeZigZagVarInt(int value) {
@@ -32,6 +36,20 @@ class PostcardEncoder {
     final bd = ByteData(4);
     bd.setFloat32(0, value, Endian.little);
     _builder.add(bd.buffer.asUint8List());
+  }
+
+  void writeF64(double value) {
+    final bd = ByteData(8);
+    bd.setFloat64(0, value, Endian.little);
+    _builder.add(bd.buffer.asUint8List());
+  }
+
+  void writeStringMap(Map<String, String> values) {
+    writeVarInt(values.length);
+    values.forEach((k, v) {
+      writeString(k);
+      writeString(v);
+    });
   }
 
   void writeString(String value) {
@@ -93,7 +111,16 @@ class PostcardEncoder {
           : null,
       writeZigZagVarInt,
     );
-    writeOption<List<Map<String, dynamic>>>(null, (_) {});
+    final rawChapters = manga['chapters'];
+    writeOption<List<Map<String, dynamic>>>(
+      rawChapters is List
+          ? rawChapters
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList()
+          : null,
+      (list) => writeSeq<Map<String, dynamic>>(list, writeChapter),
+    );
   }
 
   void writeChapter(Map<String, dynamic> chapter) {
@@ -143,6 +170,55 @@ class PostcardEncoder {
   }
 
   static int _asInt(Object? val) => (val is num) ? val.toInt() : 0;
+
+  static Uint8List encodeStringMap(Map<String, String> map) {
+    final enc = PostcardEncoder();
+    enc.writeStringMap(map);
+    return enc.toBytes();
+  }
+
+  static Uint8List encodeFilterValues(List<Map<String, dynamic>> filters) {
+    final enc = PostcardEncoder();
+    enc.writeVarInt(filters.length);
+    for (final f in filters) {
+      final kind = _asInt(f['kind']);
+      final id = f['id']?.toString() ?? '';
+      enc.writeVarInt(kind);
+      enc.writeString(id);
+      switch (kind) {
+        case 0:
+          enc.writeString(f['value']?.toString() ?? '');
+          break;
+        case 1:
+          enc.writeZigZagVarInt(_asInt(f['index']));
+          enc.writeBool(f['ascending'] == true);
+          break;
+        case 2:
+          enc.writeZigZagVarInt(_asInt(f['value']));
+          break;
+        case 3:
+          enc.writeString(f['value']?.toString() ?? '');
+          break;
+        case 4:
+          enc.writeStringList(_stringList(f['included']) ?? const []);
+          enc.writeStringList(_stringList(f['excluded']) ?? const []);
+          break;
+        case 5:
+          enc.writeOption<double>(
+            f['from'] is num ? (f['from'] as num).toDouble() : null,
+            enc.writeF32,
+          );
+          enc.writeOption<double>(
+            f['to'] is num ? (f['to'] as num).toDouble() : null,
+            enc.writeF32,
+          );
+          break;
+        default:
+          throw FormatException('Unsupported Aidoku filter kind: $kind');
+      }
+    }
+    return enc.toBytes();
+  }
 
   static Uint8List encodeEmptyFilters() {
     final enc = PostcardEncoder();
@@ -214,9 +290,18 @@ class PostcardDecoder {
     return bd.getFloat32(0, Endian.little);
   }
 
+  double readF64() {
+    if (_offset + 8 > _bytes.length) {
+      throw const FormatException('Postcard EOF reading f64');
+    }
+    final bd = ByteData.sublistView(_bytes, _offset, _offset + 8);
+    _offset += 8;
+    return bd.getFloat64(0, Endian.little);
+  }
+
   String readString() {
     final len = readVarInt();
-    if (_offset + len > _bytes.length) {
+    if (len < 0 || _offset + len > _bytes.length) {
       throw const FormatException('Postcard EOF reading string');
     }
     final s = utf8.decode(
@@ -235,11 +320,21 @@ class PostcardDecoder {
 
   List<T> readSeq<T>(T Function() reader) {
     final len = readVarInt();
+    if (len < 0) {
+      throw const FormatException('Postcard negative seq length');
+    }
     final out = <T>[];
     for (var i = 0; i < len; i++) {
       out.add(reader());
     }
     return out;
+  }
+
+  Map<String, dynamic> readListing() {
+    final id = readString();
+    final name = readString();
+    final kind = readVarInt();
+    return {'id': id, 'name': name, 'kind': kind};
   }
 
   Map<String, String> readStringMap() {
@@ -281,7 +376,7 @@ class PostcardDecoder {
       'episode_number': epNum,
       'chapter_number': chapterNumber,
       'volume_number': volumeNumber,
-      'date_upload': dateUploaded?.toString(),
+      'date_upload': dateUploaded != null ? (dateUploaded * 1000).toString() : null,
       'date_uploaded': dateUploaded,
       'scanlator':
           (scanlators != null && scanlators.isNotEmpty)
@@ -352,27 +447,30 @@ class PostcardDecoder {
     final contentVariant = readVarInt();
     String url = '';
     String? text;
-    Map<String, String>? headers;
+    Map<String, String>? context;
+    int? imageDescriptor;
+    List<String>? zip;
 
     switch (contentVariant) {
       case 0:
         url = readString();
         final ctx = readOption<Map<String, String>>(readStringMap);
-        if (ctx != null && ctx.isNotEmpty) headers = ctx;
+        if (ctx != null && ctx.isNotEmpty) context = ctx;
         break;
       case 1:
         text = readString();
         break;
       case 2:
-        readVarInt();
+        imageDescriptor = readZigZagVarInt();
         break;
       case 3:
         final archiveUrl = readString();
-        readString();
+        final entryPath = readString();
         url = archiveUrl;
+        zip = [archiveUrl, entryPath];
         break;
       default:
-        break;
+        throw FormatException('Unknown Aidoku PageContent variant: $contentVariant');
     }
 
     final thumbnail = readOption<String>(readString);
@@ -382,11 +480,19 @@ class PostcardDecoder {
     return {
       'url': url,
       if (text != null) 'text': text,
-      if (headers != null) 'headers': headers,
+      if (context != null) 'context': context,
+      if (context != null) 'headers': context,
+      if (imageDescriptor != null) 'image': imageDescriptor,
+      if (zip != null) 'zip': zip,
       if (thumbnail != null) 'thumbnail': thumbnail,
       'has_description': hasDescription,
       if (description != null) 'description': description,
     };
+  }
+
+  static List<Map<String, dynamic>> decodeListingList(Uint8List bytes) {
+    final dec = PostcardDecoder(bytes);
+    return dec.readSeq(dec.readListing);
   }
 
   static Map<String, dynamic> decodeMangaPageResult(Uint8List bytes) {

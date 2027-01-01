@@ -107,14 +107,18 @@ class AidokuExtensions extends Extension {
     for (final repo in targetRepos) {
       try {
         final rawUrl = repo.url.trim();
-        final indexUrl = tachiyomiIndexUrl(rawUrl);
+        final noQuery = rawUrl.split('?').first;
+        final indexUrl = noQuery.toLowerCase().endsWith('.json')
+            ? rawUrl
+            : tachiyomiIndexUrl(rawUrl);
         final response = await _client.get(Uri.parse(indexUrl));
         if (response.statusCode != 200) continue;
 
         final decoded = jsonDecode(response.body);
-        final baseUrl = rawUrl.endsWith('.json')
-            ? rawUrl.substring(0, rawUrl.lastIndexOf('/'))
-            : rawUrl.replaceAll(RegExp(r'/+$'), '');
+        final baseNoQuery = rawUrl.split('?').first;
+        final baseUrl = baseNoQuery.endsWith('.json')
+            ? baseNoQuery.substring(0, baseNoQuery.lastIndexOf('/'))
+            : baseNoQuery.replaceAll(RegExp(r'/+$'), '');
 
         String resolveUrl(String raw) {
           final trimmed = raw.trim();
@@ -195,6 +199,8 @@ class AidokuExtensions extends Extension {
     final archive = ZipDecoder().decodeBytes(resp.bodyBytes);
     ArchiveFile? wasmEntry;
     ArchiveFile? jsonEntry;
+    ArchiveFile? filtersEntry;
+    ArchiveFile? settingsEntry;
 
     for (final file in archive) {
       if (!file.isFile) continue;
@@ -203,6 +209,10 @@ class AidokuExtensions extends Extension {
         wasmEntry = file;
       } else if (lower.endsWith('source.json')) {
         jsonEntry = file;
+      } else if (lower.endsWith('filters.json')) {
+        filtersEntry = file;
+      } else if (lower.endsWith('settings.json')) {
+        settingsEntry = file;
       }
     }
 
@@ -230,6 +240,14 @@ class AidokuExtensions extends Extension {
 
     final wasmFile = File(p.join(extDir.path, 'main.wasm'));
     await wasmFile.writeAsBytes(wasmEntry.content as List<int>);
+    if (filtersEntry != null) {
+      await File(p.join(extDir.path, 'filters.json'))
+          .writeAsBytes(filtersEntry.content as List<int>);
+    }
+    if (settingsEntry != null) {
+      await File(p.join(extDir.path, 'settings.json'))
+          .writeAsBytes(settingsEntry.content as List<int>);
+    }
 
     final rawListings = parsedSourceJson?['listings'];
     final listings = rawListings is List
@@ -239,11 +257,22 @@ class AidokuExtensions extends Extension {
             .toList()
         : null;
 
+    final infoUrls = info['urls'];
+    final infoLangs = info['languages'];
+    final resolvedBaseUrl = info['url']?.toString() ??
+        (infoUrls is List && infoUrls.isNotEmpty
+            ? infoUrls.first.toString()
+            : s.baseUrl);
+    final resolvedLang = info['lang']?.toString() ??
+        (infoLangs is List && infoLangs.isNotEmpty
+            ? infoLangs.first.toString()
+            : s.lang);
+
     final installed = AidokuSource(
       id: extId,
       name: info['name']?.toString() ?? s.name,
-      baseUrl: info['url']?.toString() ?? s.baseUrl,
-      lang: info['lang']?.toString() ?? s.lang,
+      baseUrl: resolvedBaseUrl,
+      lang: resolvedLang,
       isNsfw: s.isNsfw,
       iconUrl: s.iconUrl,
       version: info['version']?.toString() ?? s.version,
@@ -295,7 +324,7 @@ class AidokuExtensions extends Extension {
         await KvStore.set(_installedIdsKey, jsonEncode(ids));
       } catch (_) {}
     }
-    await KvStore.set('aidoku_ext_$extId', '');
+    await KvStore.remove('aidoku_ext_$extId');
 
     await fetchInstalledMangaExtensions();
   }
