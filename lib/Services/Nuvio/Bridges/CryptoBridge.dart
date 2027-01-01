@@ -97,7 +97,8 @@ class CryptoBridge {
     } else if (normalizedMode.contains('CTR') || normalizedMode.contains('SIC')) {
       encrypter = enc.Encrypter(enc.AES(key, mode: enc.AESMode.ctr, padding: null));
     } else if (normalizedMode.contains('ECB')) {
-      encrypter = enc.Encrypter(enc.AES(key, mode: enc.AESMode.ecb));
+      final padding = normalizedMode.contains('NOPADDING') ? null : 'PKCS7';
+      encrypter = enc.Encrypter(enc.AES(key, mode: enc.AESMode.ecb, padding: padding));
     } else {
       final padding = normalizedMode.contains('NOPADDING') ? null : 'PKCS7';
       encrypter = enc.Encrypter(enc.AES(key, mode: enc.AESMode.cbc, padding: padding));
@@ -123,7 +124,8 @@ class CryptoBridge {
     } else if (normalizedMode.contains('CTR') || normalizedMode.contains('SIC')) {
       encrypter = enc.Encrypter(enc.AES(key, mode: enc.AESMode.ctr, padding: null));
     } else if (normalizedMode.contains('ECB')) {
-      encrypter = enc.Encrypter(enc.AES(key, mode: enc.AESMode.ecb));
+      final padding = normalizedMode.contains('NOPADDING') ? null : 'PKCS7';
+      encrypter = enc.Encrypter(enc.AES(key, mode: enc.AESMode.ecb, padding: padding));
     } else {
       final padding = normalizedMode.contains('NOPADDING') ? null : 'PKCS7';
       encrypter = enc.Encrypter(enc.AES(key, mode: enc.AESMode.cbc, padding: padding));

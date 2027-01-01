@@ -129,7 +129,14 @@ Map<String, String>? normalizeHeaders(Map<String, String>? headers) {
   if (refererKey.isNotEmpty) {
     final value = updated[refererKey];
     if (value != null && !value.endsWith('/')) {
-      updated[refererKey] = '$value/';
+      final parsed = Uri.tryParse(value);
+      if (parsed != null &&
+          parsed.hasAuthority &&
+          parsed.path.isEmpty &&
+          !parsed.hasQuery &&
+          !parsed.hasFragment) {
+        updated[refererKey] = '$value/';
+      }
     }
   }
 

@@ -50,6 +50,16 @@ class JsUtils {
     runtime.onMessage('unpackJs', (dynamic args) {
       return JSPacker(args[0]).unpack() ?? "";
     });
+    runtime.onMessage('parseDates', (dynamic args) {
+      final raw = args[0] is List ? args[0] as List : const [];
+      return jsonEncode(
+        MBridge.parseDates(
+          raw,
+          args[1]?.toString() ?? '',
+          args[2]?.toString() ?? '',
+        ),
+      );
+    });
     runtime.onMessage('evaluateJavascriptViaWebview', (dynamic args) async {
       return await MBridge.evaluateJavascriptViaWebview(
         args[0]!,
@@ -179,10 +189,10 @@ function unpackJs(packedJS) {
     );
 }
 function parseDates(value, dateFormat, dateFormatLocale) {
-    return sendMessage(
+    return JSON.parse(sendMessage(
         "parseDates",
         JSON.stringify([value, dateFormat, dateFormatLocale])
-    );
+    ));
 }
 async function evaluateJavascriptViaWebview(url, headers, scripts) {
     return await sendMessage(

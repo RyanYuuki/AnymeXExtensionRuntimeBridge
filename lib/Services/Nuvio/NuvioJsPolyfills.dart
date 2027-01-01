@@ -46,7 +46,10 @@ class NuvioJsPolyfills {
   var module = { exports: {} };
   var exports = module.exports;
   $_cheerioBundle
-  globalThis.__cheerio = module.exports && (module.exports.load ? module.exports : module.exports.default || module.exports);
+  var exported = module.exports && (module.exports.load ? module.exports : module.exports.default);
+  if (exported && typeof exported.load === 'function') {
+    globalThis.__cheerio = exported;
+  }
 })();
 ''');
     }
@@ -698,7 +701,14 @@ var CryptoJS = {
             parse: function(utf8Str) { return __bytesToWordArray(__hexToBytes(__crypto_utf8_to_hex(utf8Str))); }
         },
         Base64: {
-            stringify: function(wordArray) { return btoa(String.fromCharCode.apply(null, __wordArrayToBytes(wordArray))); },
+            stringify: function(wordArray) {
+                var bytes = __wordArrayToBytes(wordArray);
+                var parts = [];
+                for (var i = 0; i < bytes.length; i += 8192) {
+                    parts.push(String.fromCharCode.apply(null, bytes.subarray(i, i + 8192)));
+                }
+                return btoa(parts.join(''));
+            },
             parse: function(base64Str) {
                 var bin = atob(base64Str);
                 var bytes = new Uint8Array(bin.length);

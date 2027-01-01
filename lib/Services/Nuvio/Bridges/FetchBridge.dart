@@ -9,7 +9,8 @@ class FetchBridge {
   static const String defaultUserAgent =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36';
 
-  static const int _maxBytes = 2 * 1024 * 1024;
+  static const int _maxTextBytes = 8 * 1024 * 1024;
+  static const int _maxBinaryBytes = 2 * 1024 * 1024;
 
   static Future<String> executeFetch(
     String url,
@@ -19,6 +20,8 @@ class FetchBridge {
     String bodyValue,
     bool followRedirects, {
     String redirectMode = 'follow',
+    int? timeoutMs,
+    bool asBase64 = false,
   }) async {
     String effectiveUrl = url;
     if (effectiveUrl.contains('api.themoviedb.org')) {
@@ -57,7 +60,10 @@ class FetchBridge {
           final decoded = jsonDecode(headersJson);
           if (decoded is Map) {
             decoded.forEach((key, val) {
-              request.headers[key.toString()] = val.toString();
+              final k = key.toString();
+              final lower = k.toLowerCase();
+              request.headers.removeWhere((ek, _) => ek.toLowerCase() == lower);
+              request.headers[k] = val.toString();
             });
           }
         } catch (_) {}
@@ -65,38 +71,47 @@ class FetchBridge {
 
       if (bodyKind == 'text') {
         final encoded = utf8.encode(bodyValue);
-        if (encoded.length > _maxBytes) {
-          throw ArgumentError('Request body exceeds 2 MiB limit');
+        if (encoded.length > _maxTextBytes) {
+          throw ArgumentError('Request body exceeds 8 MiB limit');
         }
         request.body = bodyValue;
       } else if (bodyKind == 'base64' && bodyValue.isNotEmpty) {
         final decoded = base64Decode(bodyValue);
-        if (decoded.length > _maxBytes) {
+        if (decoded.length > _maxBinaryBytes) {
           throw ArgumentError('Request body exceeds 2 MiB limit');
         }
         request.bodyBytes = decoded;
       }
 
-      final fetchTimeout = (effectiveUrl.contains('api.tmdb.org') || effectiveUrl.contains('api.themoviedb.org'))
-          ? const Duration(seconds: 4)
-          : const Duration(seconds: 8);
+      final defaultSeconds = (effectiveUrl.contains('api.tmdb.org') || effectiveUrl.contains('api.themoviedb.org'))
+          ? 4
+          : 15;
+      final clampedMs = timeoutMs != null ? timeoutMs.clamp(1000, 60000) : defaultSeconds * 1000;
+      final fetchTimeout = Duration(milliseconds: clampedMs);
       final streamedResponse = await _client.send(request).timeout(fetchTimeout);
       if (redirectMode == 'error' &&
           streamedResponse.statusCode >= 300 &&
           streamedResponse.statusCode < 400) {
         throw Exception('Redirect error (HTTP ${streamedResponse.statusCode})');
       }
+      final contentType = (streamedResponse.headers['content-type'] ?? '').toLowerCase();
+      final isBinary = asBase64 ||
+          contentType.startsWith('image/') ||
+          contentType.startsWith('video/') ||
+          contentType.startsWith('audio/') ||
+          contentType.contains('octet-stream');
+      final limit = isBinary ? _maxBinaryBytes : _maxTextBytes;
       final contentLength = streamedResponse.contentLength;
-      if (contentLength != null && contentLength > _maxBytes) {
-        throw Exception('Response exceeds 2 MiB limit');
+      if (contentLength != null && contentLength > limit) {
+        throw Exception('Response exceeds size limit');
       }
       final response = await http.Response.fromStream(streamedResponse);
-      if (response.bodyBytes.length > _maxBytes) {
-        throw Exception('Response exceeds 2 MiB limit');
+      if (response.bodyBytes.length > limit) {
+        throw Exception('Response exceeds size limit');
       }
 
       if (response.statusCode >= 200 && response.statusCode < 300) {
-        return _buildResponseJson(response, effectiveUrl);
+        return _buildResponseJson(response, effectiveUrl, asBase64: asBase64);
       }
 
       if (effectiveUrl.contains('api.themoviedb.org')) {
@@ -107,14 +122,16 @@ class FetchBridge {
             'status': 200,
             'statusText': 'OK',
             'url': effectiveUrl,
+            'finalUrl': effectiveUrl,
             'headers': {'content-type': 'application/json;charset=utf-8'},
+            'setCookie': <String>[],
             'body': fallbackBody,
             'bodyBase64': base64Encode(utf8.encode(fallbackBody)),
           });
         }
       }
 
-      return _buildResponseJson(response, effectiveUrl);
+      return _buildResponseJson(response, effectiveUrl, asBase64: asBase64);
     } catch (e) {
       if (effectiveUrl.contains('api.themoviedb.org')) {
         try {
@@ -125,7 +142,9 @@ class FetchBridge {
               'status': 200,
               'statusText': 'OK',
               'url': effectiveUrl,
+              'finalUrl': effectiveUrl,
               'headers': {'content-type': 'application/json;charset=utf-8'},
+              'setCookie': <String>[],
               'body': fallbackBody,
               'bodyBase64': base64Encode(utf8.encode(fallbackBody)),
             });
@@ -135,38 +154,56 @@ class FetchBridge {
 
       final errorResult = {
         'ok': false,
-        'status': 500,
+        'status': 0,
         'statusText': e.toString(),
         'url': effectiveUrl,
+        'finalUrl': effectiveUrl,
         'headers': <String, String>{},
+        'setCookie': <String>[],
         'body': '',
         'bodyBase64': '',
+        '__networkError': e.toString(),
       };
       return jsonEncode(errorResult);
     }
   }
 
-  static String _buildResponseJson(http.Response response, String fallbackUrl) {
+  static String _buildResponseJson(
+    http.Response response,
+    String fallbackUrl, {
+    bool asBase64 = false,
+  }) {
     final responseBytes = response.bodyBytes;
-    final bodyBase64 = base64Encode(responseBytes);
+    bool utf8Ok = true;
     String bodyText;
     try {
       bodyText = utf8.decode(responseBytes);
     } catch (_) {
+      utf8Ok = false;
       bodyText = latin1.decode(responseBytes);
     }
+    final includeBase64 = asBase64 || !utf8Ok;
+    final bodyBase64 = includeBase64 ? base64Encode(responseBytes) : '';
 
     final outHeaders = <String, String>{};
+    final setCookies = <String>[];
     response.headers.forEach((k, v) {
-      outHeaders[k.toLowerCase()] = v;
+      final lower = k.toLowerCase();
+      if (lower == 'set-cookie') {
+        setCookies.add(v);
+      }
+      outHeaders[lower] = v;
     });
 
+    final finalUrl = response.request?.url.toString() ?? fallbackUrl;
     final result = {
       'ok': response.statusCode >= 200 && response.statusCode < 300,
       'status': response.statusCode,
       'statusText': response.reasonPhrase ?? '',
-      'url': response.request?.url.toString() ?? fallbackUrl,
+      'url': finalUrl,
+      'finalUrl': finalUrl,
       'headers': outHeaders,
+      'setCookie': setCookies,
       'body': bodyText,
       'bodyBase64': bodyBase64,
     };
