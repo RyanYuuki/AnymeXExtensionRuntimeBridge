@@ -3,7 +3,7 @@ import 'dart:io';
 
 import '../../Settings/KvStore.dart';
 import '../Shared/QuickJsBytecodeCache.dart';
-import '../Shared/StreamlahJsWorker.dart';
+import '../Shared/SharedJsWorker.dart';
 import 'Models/VegaSource.dart';
 
 class VegaRuntime {
@@ -76,10 +76,10 @@ class VegaRuntime {
   }
 
   static Future<Map<String, String>> tidy(Map<String, String> modules) async {
-    final tidyJs = await StreamlahJsWorker.loadAsset('vega-tidy.js');
+    final tidyJs = await SharedJsWorker.loadAsset('vega-tidy.js');
     if (tidyJs.isEmpty) return modules;
     try {
-      final res = await StreamlahJsWorker.run(
+      final res = await SharedJsWorker.run(
         label: 'VegaTidy',
         scripts: [
           {'key': 'vega-tidy.js', 'code': tidyJs, 'name': 'vega-tidy.js'},
@@ -118,7 +118,7 @@ class VegaRuntime {
     }
 
     final name = source.value ?? source.id ?? 'vega';
-    final vegaJs = await StreamlahJsWorker.loadAsset('vega.js');
+    final vegaJs = await SharedJsWorker.loadAsset('vega.js');
     final prefs = loadPrefs(source);
     final state = _stateCache[name] ?? const <String, dynamic>{};
 
@@ -149,7 +149,7 @@ class VegaRuntime {
     final callJs =
         'globalThis.__vega_call(${jsonEncode(method)}, ${QuickJsBytecodeCache.escapeNonAscii(jsonEncode(args))});';
 
-    final result = await StreamlahJsWorker.run(
+    final result = await SharedJsWorker.run(
       label: 'Vega[${source.name ?? name}]',
       scripts: scripts,
       callJs: callJs,

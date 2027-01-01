@@ -3,7 +3,7 @@ import 'dart:io';
 
 import '../../Settings/KvStore.dart';
 import '../Shared/QuickJsBytecodeCache.dart';
-import '../Shared/StreamlahJsWorker.dart';
+import '../Shared/SharedJsWorker.dart';
 import 'Models/YorinSource.dart';
 
 class YorinRuntime {
@@ -53,9 +53,9 @@ class YorinRuntime {
       throw StateError('Yorin extension script missing for ${source.name}');
     }
 
-    final yorinJs = await StreamlahJsWorker.loadAsset('yorin.js');
+    final yorinJs = await SharedJsWorker.loadAsset('yorin.js');
     final yorinMediaJs =
-        source.isMedia ? await StreamlahJsWorker.loadAsset('yorin-media.js') : '';
+        source.isMedia ? await SharedJsWorker.loadAsset('yorin-media.js') : '';
     final prefs = loadPrefs(source);
     final meta = {
       'kind': source.isMedia ? 'media' : 'manga',
@@ -84,7 +84,7 @@ class YorinRuntime {
     final callJs =
         'globalThis.__myo_call(${jsonEncode(method)}, ${QuickJsBytecodeCache.escapeNonAscii(jsonEncode(args))});';
 
-    final result = await StreamlahJsWorker.run(
+    final result = await SharedJsWorker.run(
       label: 'Yorin[${source.name ?? source.pkg}]',
       scripts: scripts,
       callJs: callJs,

@@ -12,19 +12,19 @@ import '../Nuvio/Bridges/FetchBridge.dart';
 import 'HlsAudioFixer.dart';
 import 'QuickJsBytecodeCache.dart';
 
-class StreamlahJsResult {
+class SharedJsResult {
   final dynamic value;
   final Map<String, String?> prefs;
   final Map<String, dynamic>? state;
 
-  StreamlahJsResult({
+  SharedJsResult({
     this.value,
     this.prefs = const {},
     this.state,
   });
 }
 
-class StreamlahJsWorker {
+class SharedJsWorker {
   static final Map<String, String> _assetCache = {};
 
   static Future<String> loadAsset(String fileName) async {
@@ -46,7 +46,7 @@ class StreamlahJsWorker {
     return content;
   }
 
-  static Future<StreamlahJsResult> run({
+  static Future<SharedJsResult> run({
     required String label,
     required List<Map<String, String>> scripts,
     required String callJs,
@@ -55,7 +55,7 @@ class StreamlahJsWorker {
   }) async {
     final hostPort = ReceivePort();
     Isolate? isolate;
-    final completer = Completer<StreamlahJsResult>();
+    final completer = Completer<SharedJsResult>();
 
     final timer = Timer(timeout, () {
       if (!completer.isCompleted) {
@@ -136,7 +136,7 @@ class StreamlahJsWorker {
             final state = rawState is Map
                 ? Map<String, dynamic>.from(rawState)
                 : null;
-            completer.complete(StreamlahJsResult(
+            completer.complete(SharedJsResult(
               value: message['value'],
               prefs: prefs,
               state: state,
@@ -155,7 +155,7 @@ class StreamlahJsWorker {
 
     try {
       isolate = await Isolate.spawn(
-        _streamlahWorkerMain,
+        _sharedWorkerMain,
         {
           'sendPort': hostPort.sendPort,
           'scripts': scripts,
@@ -430,7 +430,7 @@ const String _bootstrapJs = '''
 })(globalThis);
 ''';
 
-Future<void> _streamlahWorkerMain(Map<String, dynamic> init) async {
+Future<void> _sharedWorkerMain(Map<String, dynamic> init) async {
   final SendPort hostSendPort = init['sendPort'] as SendPort;
   final List<Map<String, String>> scripts = (init['scripts'] as List)
       .map((e) => Map<String, String>.from(e as Map))

@@ -2,24 +2,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
-import 'package:get/get.dart';
-import 'package:archive/archive_io.dart';
 
 import '../../Logger.dart';
 import '../../Network/SharedHttpClient.dart';
 import '../../Settings/KvStore.dart';
-import 'package:collection/collection.dart';
-import '../../Models/Source.dart';
-import '../../Extensions/Extensions.dart';
-import '../../Extensions/SourceMethods.dart';
-import '../../Runtime/RuntimeTools.dart';
-import '../../Runtime/RuntimePaths.dart';
-import '../../Runtime/RuntimeController.dart';
-import '../../Runtime/Bridge/BridgeDispatcher.dart';
-import '../../Runtime/DesktopExtensionBase.dart';
-import 'DesktopCloudStreamSourceMethods.dart';
 import '../../anymex_extension_runtime_bridge.dart';
 
 List<dynamic> _decodeJsonList(String body) => jsonDecode(body) as List<dynamic>;
@@ -31,7 +20,6 @@ String _normalizeName(String? name) {
   if (name == null) return '';
   return name.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '').toLowerCase();
 }
-
 
 class DesktopCloudStreamExtensions extends DesktopExtensionBase {
   @override
@@ -63,21 +51,18 @@ class DesktopCloudStreamExtensions extends DesktopExtensionBase {
   SourceMethods createSourceMethods(Source source) =>
       DesktopCloudStreamSourceMethods(source);
 
-  Future<String> _getToolsPath() async {
-    return getToolsPath();
-  }
-
   Future<String> _getExtensionsPath() async {
     return getExtensionsPath('CloudStream');
   }
 
   @override
   Future<void> fetchInstalledAnimeExtensions() async {
-    final installed = await _loadInstalled(ItemType.anime);
+    final installed = await _loadInstalled();
     installedAnimeExtensions.value = installed;
     installedAnimeExtensions.refresh();
     Logger.log(
-        "AnymeX Bridge: ${installed.length} CloudStream extensions loaded/updated.");
+      'AnymeX Bridge: ${installed.length} CloudStream providers loaded via cs3_engine.',
+    );
 
     final raw = getRawAvailableRx(ItemType.anime).value;
     if (raw.isNotEmpty) {
@@ -111,73 +96,84 @@ class DesktopCloudStreamExtensions extends DesktopExtensionBase {
   @override
   Future<void> fetchInstalledNovelExtensions() async {}
 
-  Future<List<Source>> _loadInstalled(ItemType type) async {
+  Map<String, dynamic>? _readMeta(String keyBase) {
+    final norm = _normalizeName(keyBase);
+    var metaStr = getVal<String>('desktop_cs_meta_$norm');
+    if (metaStr == null || metaStr.isEmpty) {
+      metaStr = getVal<String>('desktop_cs_meta_$keyBase');
+    }
+    if (metaStr == null || metaStr.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(metaStr);
+      if (decoded is Map) return Map<String, dynamic>.from(decoded);
+    } catch (_) {}
+    return null;
+  }
+
+  Future<List<Source>> _loadInstalled() async {
     try {
       final extPath = await _getExtensionsPath();
-      final result = await BridgeDispatcher().invokeMethod('csLoadExtensions', {
-        'folderPath': extPath,
-      });
+      final dir = Directory(extPath);
+      if (!await dir.exists()) return [];
+
+      final cs3Files = <File>[];
+      await for (final entity in dir.list()) {
+        if (entity is File && entity.path.toLowerCase().endsWith('.cs3')) {
+          cs3Files.add(entity);
+        }
+      }
+      cs3Files.sort((a, b) => a.path.compareTo(b.path));
 
       final parsed = <Source>[];
-      final metas = <String, Map<String, dynamic>>{};
-
-      List<dynamic> list = [];
-      if (result is List) {
-        list = result;
-      } else if (result is String) {
+      for (final file in cs3Files) {
+        final stem = p.basenameWithoutExtension(file.path);
         try {
-          final decoded = jsonDecode(result);
-          if (decoded is List) {
-            list = decoded;
-          } else if (decoded is Map && decoded['data'] is List) {
-            list = decoded['data'] as List;
-          }
-        } catch (_) {}
-      } else if (result is Map && result['data'] is List) {
-        list = result['data'] as List;
-      }
+          final loaded = await Cs3IsolatedClient.loadPlugin(file.path);
+          final hasSettings = loaded['hasSettings'] == true;
+          final pluginVersion = loaded['version']?.toString();
+          final rawProviders = loaded['providers'];
+          if (rawProviders is! List) continue;
 
-      for (final e in list) {
-        final map = e as Map<String, dynamic>;
+          final pluginMeta = _readMeta(stem);
+          for (final item in rawProviders.whereType<Map>()) {
+            final pm = Map<String, dynamic>.from(item);
+            if (pm['error'] != null) {
+              Logger.log('CloudStream provider error in $stem: ${pm['error']}');
+              continue;
+            }
+            final providerName = pm['name']?.toString() ?? '';
+            if (providerName.isEmpty) continue;
 
-        final internalName = map['name'] as String?;
-        if (internalName != null) {
-          final norm = _normalizeName(internalName);
-          var metaStr = getVal<String>('desktop_cs_meta_$norm');
-          if (metaStr == null || metaStr.isEmpty) {
-            metaStr = getVal<String>('desktop_cs_meta_$internalName');
+            Cs3IsolatedClient.registerProviderPlugin(providerName, file.path);
+            final meta = _readMeta(providerName) ?? pluginMeta;
+            final rawLang =
+                pm['lang']?.toString() ?? meta?['language']?.toString();
+            final lang =
+                (rawLang == null || rawLang.trim().isEmpty) ? 'ALL' : rawLang;
+
+            final source = CloudStreamSource(
+              id: providerName,
+              name: providerName,
+              lang: lang,
+              version: meta?['version']?.toString() ?? pluginVersion,
+              isNsfw: false,
+              baseUrl: pm['mainUrl']?.toString(),
+              itemType: ItemType.anime,
+              iconUrl: meta?['iconUrl']?.toString() ??
+                  'https://raw.githubusercontent.com/recloudstream/cloudstream/master/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png',
+              internalName: stem,
+              repo: meta?['repo']?.toString(),
+              pluginUrl: meta?['pluginUrl']?.toString(),
+              jarUrl: meta?['jarUrl']?.toString(),
+              hasSettings: hasSettings,
+            );
+            source.managerId = id;
+            parsed.add(source);
           }
-          if (metaStr != null && metaStr.isNotEmpty) {
-            try {
-              metas[internalName] = jsonDecode(metaStr);
-            } catch (_) {}
-          }
+        } catch (e) {
+          Logger.log('Failed to load cs3 plugin ${file.path}: $e');
         }
-
-        final meta = internalName != null ? metas[internalName] : null;
-        final rawLang = meta?['language'] as String? ?? map['lang'] as String?;
-        final lang = (rawLang == null || rawLang.trim().isEmpty) ? 'ALL' : rawLang;
-
-        final source = CloudStreamSource(
-          id: map['id']?.toString() ?? '',
-          name: map['name'] as String?,
-          lang: lang,
-          version: meta?['version'] as String? ?? map['version'] as String?,
-          isNsfw: map['isNsfw'] as bool? ?? false,
-          baseUrl: map['baseUrl'] as String?,
-          itemType: ItemType.anime,
-          iconUrl: meta?['iconUrl'] as String? ??
-              'https://raw.githubusercontent.com/recloudstream/cloudstream/master/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png',
-          internalName: internalName,
-          repo: meta?['repo'] as String?,
-          pluginUrl: meta?['pluginUrl'] as String?,
-          jarUrl: meta?['jarUrl'] as String?,
-        );
-        source.managerId = id;
-
-        parsed.add(source);
       }
-
       return parsed;
     } catch (e) {
       Logger.log('Failed to load desktop CloudStream plugins: $e');
@@ -192,16 +188,18 @@ class DesktopCloudStreamExtensions extends DesktopExtensionBase {
     final repoResults = await Future.wait(
       repos.map((repo) async {
         try {
-          final response = await SharedHttpClient.client.get(Uri.parse(repo.url));
+          final response =
+              await SharedHttpClient.client.get(Uri.parse(repo.url));
           if (response.statusCode == 200) {
             final List<dynamic> data =
                 await compute(_decodeJsonList, response.body);
             return data
-                .map((item) => CloudStreamSource.fromJson(item..['repo'] = repo.url))
+                .map((item) =>
+                    CloudStreamSource.fromJson(item..['repo'] = repo.url))
                 .toList();
           }
         } catch (e, st) {
-          Logger.log("Failed to fetch CloudStream repo ${repo.url}: $e - $st");
+          Logger.log('Failed to fetch CloudStream repo ${repo.url}: $e - $st');
         }
         return <CloudStreamSource>[];
       }),
@@ -209,7 +207,9 @@ class DesktopCloudStreamExtensions extends DesktopExtensionBase {
     final allAvailable = repoResults.expand((e) => e).toList();
 
     if (repos.isNotEmpty && allAvailable.isEmpty) {
-      Logger.log("No CloudStream sources fetched from repos. Keeping cached sources.");
+      Logger.log(
+        'No CloudStream sources fetched from repos. Keeping cached sources.',
+      );
       return;
     }
 
@@ -230,7 +230,7 @@ class DesktopCloudStreamExtensions extends DesktopExtensionBase {
     final repos = _loadRepos();
 
     if (repos.any((r) => r.url == repoUrl)) {
-      Logger.log("CloudStream repo already exists: $repoUrl");
+      Logger.log('CloudStream repo already exists: $repoUrl');
       return;
     }
 
@@ -238,12 +238,12 @@ class DesktopCloudStreamExtensions extends DesktopExtensionBase {
     try {
       response = await SharedHttpClient.client.get(Uri.parse(repoUrl));
     } catch (e) {
-      Logger.log("CloudStream repo unreachable: $repoUrl — $e");
-      throw Exception("Failed to reach repo URL: $repoUrl");
+      Logger.log('CloudStream repo unreachable: $repoUrl — $e');
+      throw Exception('Failed to reach repo URL: $repoUrl');
     }
 
     if (response.statusCode != 200) {
-      throw Exception("Repo returned status ${response.statusCode}: $repoUrl");
+      throw Exception('Repo returned status ${response.statusCode}: $repoUrl');
     }
 
     late final dynamic decoded;
@@ -252,13 +252,14 @@ class DesktopCloudStreamExtensions extends DesktopExtensionBase {
     } catch (_) {
       try {
         await compute(_decodeJsonList, response.body);
-
         await saveRepo(
-            Repo(url: repoUrl, managerId: canonicalId), ItemType.anime);
+          Repo(url: repoUrl, managerId: canonicalId),
+          ItemType.anime,
+        );
         await fetchAnimeExtensions();
         return;
       } catch (e) {
-        throw Exception("Repo URL does not return valid JSON: $repoUrl — $e");
+        throw Exception('Repo URL does not return valid JSON: $repoUrl — $e');
       }
     }
 
@@ -267,14 +268,16 @@ class DesktopCloudStreamExtensions extends DesktopExtensionBase {
         decoded['pluginLists'] is List) {
       final pluginLists = (decoded['pluginLists'] as List).cast<String>();
       Logger.log(
-          "Detected meta-repo at $repoUrl with ${pluginLists.length} sub-repos");
+        'Detected meta-repo at $repoUrl with ${pluginLists.length} sub-repos',
+      );
 
       for (final subUrl in pluginLists) {
         try {
           await addRepo(subUrl, type);
         } catch (e) {
           Logger.log(
-              "Failed to add sub-repo $subUrl from meta-repo $repoUrl: $e");
+            'Failed to add sub-repo $subUrl from meta-repo $repoUrl: $e',
+          );
         }
       }
       return;
@@ -290,221 +293,131 @@ class DesktopCloudStreamExtensions extends DesktopExtensionBase {
     purgeRepoFromAvailable(repoUrl, type);
   }
 
+  CloudStreamSource? _findRepoMatch(CloudStreamSource source) {
+    final normName = _normalizeName(source.name);
+    final normInternalName = _normalizeName(source.internalName);
+    for (final s in availableAnimeExtensions.value.whereType<CloudStreamSource>()) {
+      final sNormName = _normalizeName(s.name);
+      final sNormInternalName = _normalizeName(s.internalName);
+      if (sNormName == normName ||
+          sNormInternalName == normInternalName ||
+          (normInternalName.isNotEmpty && sNormName == normInternalName) ||
+          (sNormInternalName.isNotEmpty && sNormInternalName == normName)) {
+        return s;
+      }
+    }
+    return null;
+  }
+
   @override
   Future<void> installSource(Source source, {String? customPath}) async {
-    if (source is CloudStreamSource) {
-      if (source.pluginUrl == null || source.pluginUrl!.isEmpty) {
-        final normName = _normalizeName(source.name);
-        final normInternalName = _normalizeName(source.internalName);
-        final repoMatch = availableAnimeExtensions.value
-            .whereType<CloudStreamSource>()
-            .firstWhereOrNull((s) {
-          final sNormName = _normalizeName(s.name);
-          final sNormInternalName = _normalizeName(s.internalName);
-          return sNormName == normName ||
-                 sNormInternalName == normInternalName ||
-                 (normInternalName.isNotEmpty && sNormName == normInternalName) ||
-                 (sNormInternalName.isNotEmpty && sNormInternalName == normName);
-        });
-
-        if (repoMatch != null) {
-          source.pluginUrl ??= repoMatch.pluginUrl;
-          source.jarUrl ??= repoMatch.jarUrl;
-          source.repo ??= repoMatch.repo;
-          source.version ??= repoMatch.version;
-          source.versionLast ??= repoMatch.version;
-          source.iconUrl ??= repoMatch.iconUrl;
-        }
-      }
-
-      final pluginUrl = source.pluginUrl;
-      final jarUrl = source.jarUrl;
-
-      if (pluginUrl == null && jarUrl == null) {
-        throw Exception(
-            "A pluginUrl (.cs3) or jarUrl is required for Desktop extension loading.");
-      }
-
-      try {
-        Logger.log(
-            "Downloading CloudStream plugin for Desktop: ${source.name}");
-        final extDir = await _getExtensionsPath();
-        final finalJarPath =
-            p.join(extDir, '${source.internalName ?? source.name}.jar');
-
-        if (jarUrl != null) {
-          Logger.log("Fetching JVM JAR file...");
-          final jarRes = await SharedHttpClient.client.get(Uri.parse(jarUrl));
-          if (jarRes.statusCode != 200) {
-            throw Exception("Failed to fetch .jar from $jarUrl: HTTP ${jarRes.statusCode}");
-          }
-          await File(finalJarPath).writeAsBytes(jarRes.bodyBytes);
-        } else {
-          if (pluginUrl == null) {
-            throw Exception("Plugin URL missing for ${source.name}");
-          }
-          final tempCs3File = File(p.join(
-              Directory.systemTemp.path,
-              'cs3_${source.internalName ?? source.name}_${DateTime.now().millisecondsSinceEpoch}.cs3'));
-
-          try {
-            Logger.log("Fetching CS3 file $pluginUrl for processing...");
-            final cs3Res = await SharedHttpClient.client.get(Uri.parse(pluginUrl));
-            if (cs3Res.statusCode != 200) {
-              throw Exception("Failed to fetch .cs3 zip from $pluginUrl: HTTP ${cs3Res.statusCode}");
-            }
-            await tempCs3File.writeAsBytes(cs3Res.bodyBytes);
-
-            Logger.log("Converting .cs3 to JAR via bridge...");
-            try {
-              await BridgeDispatcher().invokeMethod('convertCs3', {
-                'cs3Path': tempCs3File.path,
-                'outJarPath': finalJarPath,
-              });
-            } catch (bridgeErr) {
-              Logger.log("convertCs3 failed, trying fallback: $bridgeErr");
-              final cs3Bytes = await tempCs3File.readAsBytes();
-              final cs3Archive = ZipDecoder().decodeBytes(cs3Bytes);
-              ArchiveFile? dexFile;
-              ArchiveFile? metadataFile;
-              bool isBridgeManifest = false;
-
-              for (final file in cs3Archive) {
-                if (file.name == 'classes.dex') dexFile = file;
-                if (file.name == 'plugins.manifest') {
-                  metadataFile = file;
-                  isBridgeManifest = false;
-                }
-                if (file.name == 'manifest.json' && metadataFile == null) {
-                  metadataFile = file;
-                  isBridgeManifest = true;
-                }
-              }
-
-              if (dexFile == null || metadataFile == null) {
-                throw Exception(
-                    "CS3 file missing required classes.dex or metadata: $bridgeErr");
-              }
-
-              final tempDexFile = File(p.join(
-                  Directory.systemTemp.path,
-                  'dex_${source.internalName ?? source.name}_${DateTime.now().millisecondsSinceEpoch}.dex'));
-              try {
-                await tempDexFile.writeAsBytes(dexFile.content as List<int>);
-                await RuntimeTools().runDex2Jar(tempDexFile.path, finalJarPath);
-
-                final jarBytes = await File(finalJarPath).readAsBytes();
-                final jarArchive = ZipDecoder().decodeBytes(jarBytes);
-                final finalArchive = Archive();
-                for (final f in jarArchive.files) {
-                  if (f.name != 'manifest.json') finalArchive.addFile(f);
-                }
-
-                final Map<String, dynamic> bridgeJson;
-                if (isBridgeManifest) {
-                  bridgeJson =
-                      jsonDecode(utf8.decode(metadataFile.content as List<int>));
-                } else {
-                  final csJson =
-                      jsonDecode(utf8.decode(metadataFile.content as List<int>));
-                  bridgeJson = {
-                    "pluginClassName": csJson['pluginClassName'] ?? "",
-                    "name": source.name,
-                    "version": source.version ?? "1.0.0",
-                    "authors":
-                        (csJson['authors'] as List?)?.join(", ") ?? "Unknown",
-                    "requires": 1
-                  };
-                }
-                final encoded = utf8.encode(jsonEncode(bridgeJson));
-                finalArchive.addFile(
-                    ArchiveFile('manifest.json', encoded.length, encoded));
-
-                final finalJarBytes = ZipEncoder().encode(finalArchive);
-                await File(finalJarPath).writeAsBytes(finalJarBytes!);
-              } finally {
-                try {
-                  if (await tempDexFile.exists()) await tempDexFile.delete();
-                } catch (_) {}
-              }
-            }
-          } finally {
-            try {
-              if (await tempCs3File.exists()) await tempCs3File.delete();
-            } catch (_) {}
-          }
-        }
-
-        if (!File(finalJarPath).existsSync()) {
-          throw Exception("Installation failed: output JAR not created at $finalJarPath");
-        }
-
-        Logger.log(
-            "Successfully installed CloudStream plugin: ${source.name} to $finalJarPath");
-
-        final metaToSave = {
-          'iconUrl': source.iconUrl,
-          'language': source.lang,
-          'version': source.version,
-          'versionLast': source.versionLast,
-          'pluginUrl': source.pluginUrl,
-          'repo': source.repo,
-          'jarUrl': jarUrl,
-        };
-        final encodedMeta = await compute(_encodeCloudStreamMeta, metaToSave);
-        final norm = _normalizeName(source.internalName ?? source.name);
-        setVal('desktop_cs_meta_$norm', encodedMeta);
-        setVal('desktop_cs_meta_${source.internalName ?? source.name}',
-            encodedMeta);
-
-        availableAnimeExtensions.value = availableAnimeExtensions.value
-            .where((e) => e.id != source.id)
-            .toList();
-        saveCachedSources(ItemType.anime, availableAnimeExtensions.value);
-
-        await fetchInstalledAnimeExtensions();
-        await fetchAnimeExtensions();
-      } catch (e, s) {
-        Logger.log(
-            "Error installing desktop CloudStream source ${source.name}: $e - $s");
-        rethrow;
-      }
-    } else {
+    if (source is! CloudStreamSource) {
       throw Exception('Source is not a CloudStreamSource');
+    }
+
+    if (source.pluginUrl == null || source.pluginUrl!.isEmpty) {
+      final repoMatch = _findRepoMatch(source);
+      if (repoMatch != null) {
+        source.pluginUrl ??= repoMatch.pluginUrl;
+        source.jarUrl ??= repoMatch.jarUrl;
+        source.repo ??= repoMatch.repo;
+        source.version ??= repoMatch.version;
+        source.versionLast ??= repoMatch.version;
+        source.iconUrl ??= repoMatch.iconUrl;
+      }
+    }
+
+    final pluginUrl = source.pluginUrl;
+    final stem = source.internalName ?? source.name ?? 'plugin';
+    if ((pluginUrl == null || pluginUrl.isEmpty) &&
+        (customPath == null || customPath.isEmpty)) {
+      throw Exception(
+        'A pluginUrl (.cs3) is required for Desktop cs3_engine installation.',
+      );
+    }
+
+    try {
+      Logger.log('Installing CloudStream plugin via cs3_engine: ${source.name}');
+      final extDir = await _getExtensionsPath();
+      final finalCs3Path = p.join(extDir, '$stem.cs3');
+
+      if (customPath != null && customPath.isNotEmpty) {
+        await File(customPath).copy(finalCs3Path);
+      } else {
+        final cs3Res = await SharedHttpClient.client.get(Uri.parse(pluginUrl!));
+        if (cs3Res.statusCode != 200) {
+          throw Exception(
+            'Failed to fetch .cs3 from $pluginUrl: HTTP ${cs3Res.statusCode}',
+          );
+        }
+        await File(finalCs3Path).writeAsBytes(cs3Res.bodyBytes);
+      }
+
+      final loaded = await Cs3IsolatedClient.loadPlugin(finalCs3Path);
+      Logger.log(
+        'Successfully installed CloudStream plugin: ${source.name} (${(loaded['providers'] as List?)?.length ?? 0} providers)',
+      );
+
+      final metaToSave = {
+        'iconUrl': source.iconUrl,
+        'language': source.lang,
+        'version': source.version ?? loaded['version']?.toString(),
+        'versionLast': source.versionLast,
+        'pluginUrl': source.pluginUrl,
+        'repo': source.repo,
+        'jarUrl': source.jarUrl,
+        'cs3Path': finalCs3Path,
+        'hasSettings': loaded['hasSettings'] == true,
+      };
+      final encodedMeta = await compute(_encodeCloudStreamMeta, metaToSave);
+      final norm = _normalizeName(stem);
+      await KvStore.set('desktop_cs_meta_$norm', encodedMeta);
+      await KvStore.set('desktop_cs_meta_$stem', encodedMeta);
+
+      availableAnimeExtensions.value = availableAnimeExtensions.value
+          .where((e) => e.id != source.id)
+          .toList();
+      saveCachedSources(ItemType.anime, availableAnimeExtensions.value);
+
+      await fetchInstalledAnimeExtensions();
+    } catch (e, s) {
+      Logger.log(
+        'Error installing desktop CloudStream source ${source.name}: $e - $s',
+      );
+      rethrow;
     }
   }
 
   @override
   Future<void> uninstallSource(Source source) async {
-    if (source is CloudStreamSource) {
+    if (source is! CloudStreamSource) return;
+    try {
+      Logger.log('Uninstalling Desktop CloudStream plugin: ${source.name}');
+      final stem = source.internalName ?? source.name ?? '';
+      final dir = await _getExtensionsPath();
+      final cs3File = File(p.join(dir, '$stem.cs3'));
+      final jarFile = File(p.join(dir, '$stem.jar'));
+
       try {
-        Logger.log("Uninstalling Desktop CloudStream plugin: ${source.name}");
+        await Cs3IsolatedClient.unloadPlugin(cs3File.path);
+      } catch (_) {}
 
-        try {
-          await BridgeDispatcher().invokeMethod(
-              'unloadExtension', {'sourceId': 'cs_${source.internalName}'});
-        } catch (_) {}
-
-        final dir = await _getExtensionsPath();
-        final filename = '${source.internalName ?? source.name}.jar';
-        final file = File(p.join(dir, filename));
-
-        if (await file.exists()) {
-          await file.delete();
-          Logger.log("Deleted plugin jar: ${file.path}");
-        }
-
-        final norm = _normalizeName(source.internalName ?? source.name);
-        await KvStore.remove('desktop_cs_meta_$norm');
-        await KvStore.remove(
-            'desktop_cs_meta_${source.internalName ?? source.name}');
-
-        await fetchInstalledAnimeExtensions();
-        await fetchAnimeExtensions();
-      } catch (e) {
-        Logger.log("Error uninstalling CloudStream source ${source.name}: $e");
-        rethrow;
+      if (await cs3File.exists()) {
+        await cs3File.delete();
+        Logger.log('Deleted plugin cs3: ${cs3File.path}');
       }
+      if (await jarFile.exists()) {
+        await jarFile.delete();
+      }
+
+      final norm = _normalizeName(stem);
+      await KvStore.remove('desktop_cs_meta_$norm');
+      await KvStore.remove('desktop_cs_meta_$stem');
+
+      await fetchInstalledAnimeExtensions();
+    } catch (e) {
+      Logger.log('Error uninstalling CloudStream source ${source.name}: $e');
+      rethrow;
     }
   }
 
@@ -515,7 +428,7 @@ class DesktopCloudStreamExtensions extends DesktopExtensionBase {
 
   @override
   Future<void> cancelRequest(String token) async {
-    await AnymeXRuntimeBridge.cancelRequest(token);
+    await Cs3IsolatedClient.stopLinks(token);
   }
 
   @override
@@ -533,7 +446,7 @@ class DesktopCloudStreamExtensions extends DesktopExtensionBase {
   List<Repo> _loadRepos() => loadRepos(ItemType.anime);
 
   @override
-  Set<String> schemes = {"cloudstreamrepo"};
+  Set<String> schemes = {'cloudstreamrepo'};
 
   @override
   Future<void> handleSchemes(Uri uri) async {
@@ -541,13 +454,10 @@ class DesktopCloudStreamExtensions extends DesktopExtensionBase {
         uri.toString().replaceFirst('cloudstreamrepo://', '');
 
     await addRepo(
-        urlWithoutScheme.startsWith('http')
-            ? urlWithoutScheme
-            : 'https://$urlWithoutScheme',
-        ItemType.anime);
-  }
-
-  Future<void> _extractZip(String archivePath, String targetDir) async {
-    await extractZip(archivePath, targetDir);
+      urlWithoutScheme.startsWith('http')
+          ? urlWithoutScheme
+          : 'https://$urlWithoutScheme',
+      ItemType.anime,
+    );
   }
 }

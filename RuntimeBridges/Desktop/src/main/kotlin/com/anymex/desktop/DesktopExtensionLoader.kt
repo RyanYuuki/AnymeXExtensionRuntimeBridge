@@ -139,6 +139,7 @@ object DesktopExtensionLoader {
                 val outJar = File(outJarPath)
                 outJar.parentFile?.mkdirs()
                 PackageTools.dex2jar(dexFile, outJar)
+                com.anymex.desktop.util.BytecodeEditor.fixInterfaceMethodRefsInJar(outJar.toPath())
                 mapOf("success" to true, "outJarPath" to outJarPath)
             }
             "loadExtensions", "getInstalledNovelExtensions" -> {
@@ -356,6 +357,14 @@ object DesktopExtensionLoader {
                 val query = getSafeString("query")
                 val page = getSafeInt("page", 1)
                 com.anymex.desktop.cloudstream.CloudStreamExtensionLoader.search(sourceId, query, page)
+            }
+            "cs3Request" -> {
+                val requestJson = getSafeString("requestJson")
+                val timeoutSec = getSafeInt("timeoutSeconds", 120).toLong()
+                com.anymex.desktop.cloudstream.Cs3IsolatedHost.request(requestJson, timeoutSec)
+            }
+            "cs3PollEvents" -> {
+                com.anymex.desktop.cloudstream.Cs3IsolatedHost.pollEvents()
             }
             "csGetDetail" -> {
                 val sourceId = getSafeString("sourceId")

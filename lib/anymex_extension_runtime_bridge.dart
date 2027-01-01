@@ -19,6 +19,7 @@ export './Services/AniyomiDesktop/DesktopAniyomiExtensions.dart';
 export './Services/AniyomiDesktop/DesktopAniyomiSourceMethods.dart';
 export './Services/CloudStreamDesktop/DesktopCloudStreamExtensions.dart';
 export './Services/CloudStreamDesktop/DesktopCloudStreamSourceMethods.dart';
+export './Services/CloudStreamDesktop/Cs3IsolatedClient.dart';
 export './Runtime/Bridge/SidecarBridge.dart';
 export './Runtime/Bridge/BridgeDispatcher.dart';
 export './Runtime/DesktopExtensionBase.dart';
@@ -87,6 +88,6 @@ export './Services/IReader/IReaderSourceMethods.dart';
 export './Services/IReader/IReaderExtensions.dart';
 export './Services/Shared/QuickJsBytecodeCache.dart';
 export './Services/Shared/HlsAudioFixer.dart';
-export './Services/Shared/StreamlahJsWorker.dart';
+export './Services/Shared/SharedJsWorker.dart';
 export './Settings/RepoStore.dart';
 
