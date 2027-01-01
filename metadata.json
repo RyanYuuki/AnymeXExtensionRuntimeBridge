@@ -6,9 +6,9 @@
     "jarUrl": "https://github.com/RyanYuuki/AnymeXExtensionRuntimeBridge/releases/download/v2.8.1/anymex_desktop_runtime.jar"
   },
   "beta": {
-    "version": "v2.8.2",
-    "title": "v2.8.2",
-    "apkUrl": "https://github.com/RyanYuuki/AnymeXExtensionRuntimeBridge/releases/download/v2.8.2/anymex_runtime_host.apk",
-    "jarUrl": "https://github.com/RyanYuuki/AnymeXExtensionRuntimeBridge/releases/download/v2.8.2/anymex_desktop_runtime.jar"
+    "version": "v2.8.3",
+    "title": "v2.8.3",
+    "apkUrl": "https://github.com/RyanYuuki/AnymeXExtensionRuntimeBridge/releases/download/v2.8.3/anymex_runtime_host.apk",
+    "jarUrl": "https://github.com/RyanYuuki/AnymeXExtensionRuntimeBridge/releases/download/v2.8.3/anymex_desktop_runtime.jar"
   }
 }
