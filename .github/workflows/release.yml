@@ -93,14 +93,11 @@ jobs:
 
       - name: Restore missing Gradle wrapper JARs
         run: |
-          for PROJECT in RuntimeBridges/Android RuntimeBridges/Desktop; do
-            JAR="$PROJECT/gradle/wrapper/gradle-wrapper.jar"
-            PROPS="$PROJECT/gradle/wrapper/gradle-wrapper.properties"
-            if [ -f "$JAR" ]; then
-              continue
-            fi
+          JAR="RuntimeBridges/gradle/wrapper/gradle-wrapper.jar"
+          PROPS="RuntimeBridges/gradle/wrapper/gradle-wrapper.properties"
+          if [ ! -f "$JAR" ]; then
             if [ ! -f "$PROPS" ]; then
-              echo "::error::$PROPS is missing. Commit the Gradle wrapper files for $PROJECT."
+              echo "::error::$PROPS is missing. Commit the Gradle wrapper files for RuntimeBridges."
               exit 1
             fi
             VERSION=$(sed -nE 's/^distributionUrl=.*gradle-([0-9][0-9A-Za-z.-]*)-(bin|all)\.zip.*/\1/p' "$PROPS")
@@ -109,29 +106,21 @@ jobs:
               exit 1
             fi
             echo "Restoring $JAR for Gradle $VERSION"
-            # Generate in an empty project so the real build scripts are not evaluated
             TMP=$(mktemp -d)
             touch "$TMP/settings.gradle"
             (cd "$TMP" && gradle wrapper --gradle-version "$VERSION" --no-daemon)
-            mkdir -p "$PROJECT/gradle/wrapper"
+            mkdir -p "RuntimeBridges/gradle/wrapper"
             cp "$TMP/gradle/wrapper/gradle-wrapper.jar" "$JAR"
-          done
+          fi
 
-      - name: Build Android Runtime Host APK
+      - name: Build Android Runtime Host APK and Desktop Bridge JAR
         run: |
-          chmod +x RuntimeBridges/Android/gradlew
-          cd RuntimeBridges/Android
-          ./gradlew assembleRelease --no-daemon
-          mkdir -p ../../outputs
-          cp -f app/build/outputs/apk/release/app-release.apk ../../outputs/anymex_runtime_host.apk
-
-      - name: Build Desktop Bridge JAR
-        run: |
-          chmod +x RuntimeBridges/Desktop/gradlew
-          cd RuntimeBridges/Desktop
-          ./gradlew shadowJar --no-daemon
-          mkdir -p ../../outputs
-          cp -f build/libs/desktop_bridge.jar ../../outputs/anymex_desktop_runtime.jar
+          chmod +x RuntimeBridges/gradlew
+          cd RuntimeBridges
+          ./gradlew :android:assembleRelease :desktop:shadowJar --no-daemon
+          mkdir -p ../outputs
+          cp -f Android/app/build/outputs/apk/release/app-release.apk ../outputs/anymex_runtime_host.apk
+          cp -f Desktop/build/libs/desktop_bridge.jar ../outputs/anymex_desktop_runtime.jar
 
       - name: Generate Release Changelog
         env:

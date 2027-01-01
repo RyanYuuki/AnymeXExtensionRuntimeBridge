@@ -1,4 +1,4 @@
-package com.anymex.runtimehost.shosetsu
+package com.anymex.shared.shosetsu
 
 import okhttp3.FormBody
 import okhttp3.Headers
@@ -73,7 +73,7 @@ object ShosetsuManager {
                     .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
                     .build()
                 client.newCall(req).execute().use { resp ->
-                    val body = resp.body?.string() ?: ""
+                    val body = resp.body.string()
                     val doc: Document = Jsoup.parse(body, url)
                     return CoerceJavaToLua.coerce(doc)
                 }

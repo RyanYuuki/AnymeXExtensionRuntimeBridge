@@ -27,12 +27,12 @@ echo "☕ Java: $(java -version 2>&1 | head -1)"
 echo "📱 Android SDK: $ANDROID_HOME"
 echo
 
-cd "$SCRIPT_DIR"
+cd "$SCRIPT_DIR/.."
 
 echo "Running Gradle Release Build..."
 echo
 
-./gradlew assembleRelease
+./gradlew :android:assembleRelease
 
 echo
 echo "Gradle build finished."
@@ -40,7 +40,7 @@ echo
 
 echo "Searching for APK..."
 
-APK_PATH="$(find app/build/outputs/apk/release -name "*.apk" | head -1)"
+APK_PATH="$(find Android/app/build/outputs/apk/release -name "*.apk" | head -1)"
 
 if [[ -z "$APK_PATH" ]]; then
     echo "❌ APK NOT FOUND"

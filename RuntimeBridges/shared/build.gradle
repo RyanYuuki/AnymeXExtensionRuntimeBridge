@@ -1,0 +1,46 @@
+plugins {
+    id 'org.jetbrains.kotlin.jvm'
+    id 'org.jetbrains.kotlin.plugin.serialization'
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+
+configurations {
+    ireaderApiRaw {
+        transitive = false
+    }
+}
+
+tasks.register('ireaderApiStripped', Jar) {
+    archiveBaseName.set('ireader-source-api-stripped')
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    from({
+        configurations.ireaderApiRaw.collect { zipTree(it) }
+    }) {
+        include 'ireader/**'
+    }
+}
+
+dependencies {
+    ireaderApiRaw libs.ireader.source.api
+    api files(tasks.named('ireaderApiStripped'))
+    api libs.bundles.ireader.runtime
+
+    api libs.okhttp
+    api libs.okio
+    api libs.jsoup
+    api libs.luaj.jse
+    api libs.gson
+    api libs.kotlinx.coroutines.core
+    api libs.bundles.serialization
+}
+
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        freeCompilerArgs.add("-Xcontext-receivers")
+    }
+}

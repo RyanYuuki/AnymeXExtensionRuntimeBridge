@@ -1,0 +1,27 @@
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+        maven { url "https://jitpack.io" }
+    }
+}
+
+rootProject.name = "AnymeXRuntimeBridges"
+
+include ':shared'
+include ':android'
+include ':desktop'
+include ':kotatsu_ext'
+
+project(':android').projectDir = new File(settingsDir, "Android/app")
+project(':desktop').projectDir = new File(settingsDir, "Desktop")
+project(':kotatsu_ext').projectDir = new File(settingsDir, "../kotatsu_ext")

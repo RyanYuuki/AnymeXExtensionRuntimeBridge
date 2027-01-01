@@ -29,7 +29,7 @@ clean_android() {
     echo "======================================="
     echo " Cleaning Android Runtime Host"
     echo "======================================="
-    (cd "$SCRIPT_DIR/RuntimeBridges/Android" && ./gradlew clean)
+    (cd "$SCRIPT_DIR/RuntimeBridges" && ./gradlew :android:clean)
     echo "✅ Android clean done"
 }
 
@@ -38,7 +38,7 @@ clean_desktop() {
     echo "======================================="
     echo " Cleaning Desktop Bridge"
     echo "======================================="
-    (cd "$SCRIPT_DIR/RuntimeBridges/Desktop" && ./gradlew clean)
+    (cd "$SCRIPT_DIR/RuntimeBridges" && ./gradlew :desktop:clean)
     echo "✅ Desktop clean done"
 }
 

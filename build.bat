@@ -130,8 +130,8 @@ echo.
 echo =======================================
 echo  Cleaning Android Runtime Host
 echo =======================================
-cd /d "%SCRIPT_DIR%\RuntimeBridges\Android"
-call gradlew.bat clean
+cd /d "%SCRIPT_DIR%\RuntimeBridges"
+call gradlew.bat :android:clean
 cd /d "%SCRIPT_DIR%"
 echo [DONE] Android clean complete.
 exit /b 0
@@ -141,8 +141,8 @@ echo.
 echo =======================================
 echo  Cleaning Desktop Bridge
 echo =======================================
-cd /d "%SCRIPT_DIR%\RuntimeBridges\Desktop"
-call gradlew.bat clean
+cd /d "%SCRIPT_DIR%\RuntimeBridges"
+call gradlew.bat :desktop:clean
 cd /d "%SCRIPT_DIR%"
 echo [DONE] Desktop clean complete.
 exit /b 0
@@ -152,8 +152,8 @@ echo.
 echo =======================================
 echo  Building Android Runtime Host
 echo =======================================
-cd /d "%SCRIPT_DIR%\RuntimeBridges\Android"
-call gradlew.bat assembleRelease
+cd /d "%SCRIPT_DIR%\RuntimeBridges"
+call gradlew.bat :android:assembleRelease
 if errorlevel 1 (
     echo [ERROR] Android build failed!
     cd /d "%SCRIPT_DIR%"
@@ -169,8 +169,8 @@ echo.
 echo =======================================
 echo  Building Desktop Bridge
 echo =======================================
-cd /d "%SCRIPT_DIR%\RuntimeBridges\Desktop"
-call gradlew.bat shadowJar
+cd /d "%SCRIPT_DIR%\RuntimeBridges"
+call gradlew.bat :desktop:shadowJar
 if errorlevel 1 (
     echo [ERROR] Desktop build failed!
     cd /d "%SCRIPT_DIR%"
