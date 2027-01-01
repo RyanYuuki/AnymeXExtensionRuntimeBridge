@@ -118,9 +118,21 @@ jobs:
           chmod +x RuntimeBridges/gradlew
           cd RuntimeBridges
           ./gradlew :android:assembleRelease :desktop:shadowJar --no-daemon
+
+          APK=$(find .. -type f -path '*/build/*' -name '*.apk' -path '*release*' | head -n 1)
+          JAR=$(find .. -type f -path '*/build/libs/*' \( -name 'desktop_bridge.jar' -o -name '*-all.jar' \) | head -n 1)
+          echo "APK: $APK"
+          echo "JAR: $JAR"
+
+          if [ -z "$APK" ] || [ -z "$JAR" ]; then
+            echo "::error::Build output not found"
+            find .. -type f \( -name '*.apk' -o -name '*.jar' \)
+            exit 1
+          fi
+
           mkdir -p ../outputs
-          cp -f Android/app/build/outputs/apk/release/app-release.apk ../outputs/anymex_runtime_host.apk
-          cp -f Desktop/build/libs/desktop_bridge.jar ../outputs/anymex_desktop_runtime.jar
+          cp -f "$APK" ../outputs/anymex_runtime_host.apk
+          cp -f "$JAR" ../outputs/anymex_desktop_runtime.jar
 
       - name: Generate Release Changelog
         env:
