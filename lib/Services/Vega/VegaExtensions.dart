@@ -27,7 +27,7 @@ class VegaExtensions extends Extension {
   String get name => 'Vega';
 
   @override
-  String get icon => 'https://raw.githubusercontent.com/Zenda-Cross/vega-providers/main/icon.png';
+  String get icon => 'https://avatars.githubusercontent.com/u/206534500';
 
   @override
   bool get supportsAnime => true;

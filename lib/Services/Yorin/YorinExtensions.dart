@@ -28,7 +28,7 @@ class YorinExtensions extends Extension {
   String get name => 'Yorin';
 
   @override
-  String get icon => 'https://raw.githubusercontent.com/harold0011/ext-index/main/icon.png';
+  String get icon => 'https://avatars.githubusercontent.com/u/364180136';
 
   @override
   bool get supportsAnime => true;

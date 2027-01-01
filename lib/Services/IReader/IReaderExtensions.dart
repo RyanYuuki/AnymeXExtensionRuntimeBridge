@@ -34,7 +34,7 @@ class IReaderExtensions extends Extension {
   String get name => 'IReader';
 
   @override
-  String get icon => 'https://raw.githubusercontent.com/IReaderorg/IReader/main/android/src/main/res/mipmap-xxxhdpi/ic_launcher.png';
+  String get icon => 'https://avatars.githubusercontent.com/u/106381641';
 
   @override
   bool get supportsAnime => false;
