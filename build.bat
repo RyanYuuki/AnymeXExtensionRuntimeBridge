@@ -9,7 +9,7 @@ set "PATH=%JAVA_HOME%\bin;%PATH%"
 set "SCRIPT_DIR=%~dp0"
 if "%SCRIPT_DIR:~-1%"=="\" set "SCRIPT_DIR=%SCRIPT_DIR:~0,-1%"
 set "OUTPUT_DIR=%SCRIPT_DIR%\outputs"
-set "DESKTOP_DEST_DIR=%USERPROFILE%\Documents\AnymeX\Tools"
+set "DESKTOP_DEST_DIR=%USERPROFILE%\Documents\AnymeX\Runtime"
 set "DESKTOP_DEST_FILE=anymex_desktop_runtime.jar"
 
 set "TARGET=%~1"
@@ -262,12 +262,6 @@ echo [COPY] Copied to %OUTPUT_DIR%\anymex_desktop_runtime.jar
 if not exist "%DESKTOP_DEST_DIR%" mkdir "%DESKTOP_DEST_DIR%"
 copy /y "!JAR_PATH!" "%DESKTOP_DEST_DIR%\%DESKTOP_DEST_FILE%" >nul
 echo [COPY] Copied to %DESKTOP_DEST_DIR%\%DESKTOP_DEST_FILE%
-
-set "LOCAL_RUNTIME=%USERPROFILE%\Documents\AnymeX\Runtime"
-if exist "%USERPROFILE%\Documents\AnymeX" (
-    if not exist "!LOCAL_RUNTIME!" mkdir "!LOCAL_RUNTIME!" 2>nul
-    copy /y "!JAR_PATH!" "!LOCAL_RUNTIME!\%DESKTOP_DEST_FILE%" >nul 2>nul
-)
 
 echo [DONE] Desktop bridge deployed successfully.
 exit /b 0

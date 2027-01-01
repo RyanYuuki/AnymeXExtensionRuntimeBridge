@@ -55,6 +55,7 @@ class AnymeXRuntimeBridge {
   static String? _cachedBridgePath;
   static String? _cachedToolsDirPath;
   static String? _cachedJreDirPath;
+  static String? _cachedJavaPath;
   static String _cachedVersion = '';
   static String _cachedReleaseTitle = '';
   static bool _hasLoadedMetadata = false;
@@ -67,6 +68,7 @@ class AnymeXRuntimeBridge {
       _cachedBridgePath = await paths.bridgePath;
       _cachedToolsDirPath = (await paths.toolsDir).path;
       _cachedJreDirPath = (await paths.jreDir).path;
+      _cachedJavaPath = await paths.javaExecutablePath;
 
       await loadMetadata();
     } catch (e) {
@@ -211,8 +213,9 @@ class AnymeXRuntimeBridge {
     }
 
     if (!Platform.isAndroid && !Platform.isIOS) {
-      final jreDir = await paths.jreDir;
-      exists = exists && await jreDir.exists();
+      final javaPath = await paths.javaExecutablePath;
+      _cachedJavaPath = javaPath;
+      exists = exists && javaPath != null;
     }
 
     if (exists) {
@@ -525,9 +528,11 @@ class AnymeXRuntimeBridge {
     final bridgeFile = File(_cachedBridgePath!);
     if (!bridgeFile.existsSync()) return false;
 
-    if (!Platform.isAndroid && !Platform.isIOS && _cachedJreDirPath != null) {
-      final jreDir = Directory(_cachedJreDirPath!);
-      if (!jreDir.existsSync()) return false;
+    if (!Platform.isAndroid && !Platform.isIOS) {
+      final hasBundledJre =
+          _cachedJreDirPath != null && Directory(_cachedJreDirPath!).existsSync();
+      final hasSystemJava = _cachedJavaPath != null && _cachedJavaPath!.isNotEmpty;
+      if (!hasBundledJre && !hasSystemJava) return false;
     }
 
     if (_cachedToolsDirPath != null) {

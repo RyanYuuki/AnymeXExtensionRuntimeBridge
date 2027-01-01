@@ -15,7 +15,7 @@ usage() {
     echo "Usage: $0 [android|desktop|both|clean-android|clean-desktop|clean-both]"
     echo
     echo "  android        Build the Android runtime host APK and push via ADB"
-    echo "  desktop        Build the Desktop bridge JAR and copy to ~/Documents/AnymeX/Tools"
+    echo "  desktop        Build the Desktop bridge JAR and copy to ~/Documents/AnymeX/Runtime"
     echo "  both           Build android and desktop"
     echo "  clean-android  Clean + build Android"
     echo "  clean-desktop  Clean + build Desktop"

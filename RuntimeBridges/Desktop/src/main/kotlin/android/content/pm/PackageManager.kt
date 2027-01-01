@@ -26,6 +26,10 @@ class PackageManager {
     fun queryIntentActivities(intent: Any?, flags: Int): List<ResolveInfo> = emptyList()
 
     fun getApplicationLabel(info: ApplicationInfo): CharSequence = info.packageName
+
+    fun hasSystemFeature(featureName: String): Boolean = false
+
+    fun hasSystemFeature(featureName: String, version: Int): Boolean = false
 }
 
 class PackageInfo {

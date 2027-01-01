@@ -25,8 +25,7 @@ class RuntimePaths {
 
   Future<Directory> get toolsDir async {
     final root = await runtimeDir;
-    final folderName = Platform.isWindows ? 'Tools' : 'Runtime';
-    final dir = Directory(p.join(root.path, folderName));
+    final dir = Directory(p.join(root.path, 'Runtime'));
 
     if (!await dir.exists()) {
       await dir.create(recursive: true);
@@ -87,6 +86,24 @@ class RuntimePaths {
     final linuxFound = await _findFileRecursive(jreRoot, 'java');
     if (linuxFound != null) return linuxFound;
 
+    return _findSystemJava();
+  }
+
+  Future<String?> _findSystemJava() async {
+    try {
+      final cmd = Platform.isWindows ? 'where' : 'which';
+      final result = await Process.run(cmd, ['java']);
+      if (result.exitCode == 0) {
+        final lines = result.stdout
+            .toString()
+            .split(RegExp(r'\r?\n'))
+            .map((l) => l.trim())
+            .where((l) => l.isNotEmpty);
+        for (final line in lines) {
+          if (await File(line).exists()) return line;
+        }
+      }
+    } catch (_) {}
     return null;
   }
 

@@ -90,6 +90,7 @@ object ApkConverter {
 
         try {
             PackageTools.dex2jar(cs3File, tempJar)
+            com.anymex.desktop.util.BytecodeEditor.fixInterfaceMethodRefsInJar(tempJar.toPath())
 
             val outFile = File(outJarPath)
             outFile.parentFile?.mkdirs()

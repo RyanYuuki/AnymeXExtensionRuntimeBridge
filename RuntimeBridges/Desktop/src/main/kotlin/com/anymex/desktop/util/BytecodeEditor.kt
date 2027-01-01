@@ -1,6 +1,8 @@
 package com.anymex.desktop.util
 import org.objectweb.asm.ClassReader
+import org.objectweb.asm.ClassVisitor
 import org.objectweb.asm.ClassWriter
+import org.objectweb.asm.MethodVisitor
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import org.objectweb.asm.commons.ClassRemapper
@@ -235,8 +237,11 @@ object BytecodeEditor {
                         "unresolved malformed-construction site — keeping untouched original bytes",
                 LogLevel.ERROR,
             )
-            originalBytes?.let { bytes -> runCatching { remapReplaced(bytes) }.getOrNull() }
-                ?.let { rewritten[entryName] = it }
+            originalBytes?.let { bytes ->
+                runCatching {
+                    fixInterfaceMethodRefsInBytes(remapReplaced(bytes), classNodes, loader, interfaceCache)
+                }.getOrNull()
+            }?.let { rewritten[entryName] = it }
         }
 
         writeJarAtomically(jarFile, entries, rewritten, jarLabel)
@@ -300,6 +305,90 @@ object BytecodeEditor {
         if (fixed > 0) {
             Logger.log(
                 "[$jarLabel] Fixed $fixed non-interface Methodref call(s) targeting interfaces in ${cn.name}",
+                LogLevel.INFO,
+            )
+        }
+    }
+
+    private fun fixInterfaceMethodRefsInBytes(
+        bytes: ByteArray,
+        classNodes: Map<String, ClassNode>,
+        loader: ClassLoader,
+        cache: MutableMap<String, Boolean>,
+    ): ByteArray {
+        val cw = ClassWriter(0)
+        var changed = false
+        val cv = object : ClassVisitor(Opcodes.ASM9, cw) {
+            override fun visitMethod(
+                access: Int,
+                name: String?,
+                descriptor: String?,
+                signature: String?,
+                exceptions: Array<out String>?,
+            ): MethodVisitor? {
+                val mv = super.visitMethod(access, name, descriptor, signature, exceptions) ?: return null
+                return object : MethodVisitor(Opcodes.ASM9, mv) {
+                    override fun visitMethodInsn(
+                        opcode: Int,
+                        owner: String?,
+                        name: String?,
+                        descriptor: String?,
+                        isInterface: Boolean,
+                    ) {
+                        val needsCheck = !isInterface && owner != null &&
+                            (opcode == Opcodes.INVOKESTATIC ||
+                                (opcode == Opcodes.INVOKESPECIAL && name != "<init>"))
+                        if (needsCheck && isOwnerInterface(owner, classNodes, loader, cache)) {
+                            changed = true
+                            super.visitMethodInsn(opcode, owner, name, descriptor, true)
+                        } else {
+                            super.visitMethodInsn(opcode, owner, name, descriptor, isInterface)
+                        }
+                    }
+                }
+            }
+        }
+        ClassReader(bytes).accept(cv, 0)
+        return if (changed) cw.toByteArray() else bytes
+    }
+
+    fun fixInterfaceMethodRefsInJar(jarFile: Path) {
+        val jarLabel = jarFile.fileName?.toString() ?: jarFile.toString()
+        val entries = readJarEntries(jarFile)
+        if (entries.isEmpty()) return
+
+        val loader = Thread.currentThread().contextClassLoader ?: this::class.java.classLoader
+        val interfaceCache = HashMap<String, Boolean>()
+        val classEntries = ArrayList<Pair<String, ByteArray>>()
+
+        for (e in entries) {
+            if (e.isDirectory) continue
+            val bytes = getClassBytes(e.name, e.bytes) ?: continue
+            classEntries.add(e.name to bytes)
+            try {
+                val cr = ClassReader(bytes)
+                interfaceCache[cr.className] = (cr.access and Opcodes.ACC_INTERFACE) != 0
+            } catch (_: Throwable) {
+            }
+        }
+
+        val rewritten = HashMap<String, ByteArray>()
+        var totalFixed = 0
+        for ((entryName, bytes) in classEntries) {
+            try {
+                val fixed = fixInterfaceMethodRefsInBytes(bytes, emptyMap(), loader, interfaceCache)
+                if (fixed !== bytes) {
+                    rewritten[entryName] = fixed
+                    totalFixed++
+                }
+            } catch (_: Throwable) {
+            }
+        }
+
+        if (rewritten.isNotEmpty()) {
+            writeJarAtomically(jarFile, entries, rewritten, jarLabel)
+            Logger.log(
+                "[$jarLabel] Fixed InterfaceMethodref calls in $totalFixed class(es)",
                 LogLevel.INFO,
             )
         }

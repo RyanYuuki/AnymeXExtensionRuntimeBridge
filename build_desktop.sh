@@ -3,7 +3,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$SCRIPT_DIR/RuntimeBridges"
-DEST_DIR="$HOME/Documents/AnymeX/Tools"
+DEST_DIR="$HOME/Documents/AnymeX/Runtime"
 DEST_FILE="anymex_desktop_runtime.jar"
 
 echo "=============================="
@@ -30,11 +30,6 @@ echo "[BUILD] Build successful!"
 echo "[COPY] Copying to $DEST_DIR/$DEST_FILE..."
 mkdir -p "$DEST_DIR" 2>/dev/null || true
 cp -f "Desktop/build/libs/desktop_bridge.jar" "$DEST_DIR/$DEST_FILE" 2>/dev/null || echo "[WARN] Skipped copy to $DEST_DIR (read-only or unavailable)"
-
-LOCAL_SHARE_DIR="$HOME/Documents/AnymeX/Runtime"
-echo "[COPY] Copying to local runtime share directory: $LOCAL_SHARE_DIR/$DEST_FILE"
-mkdir -p "$LOCAL_SHARE_DIR" 2>/dev/null || true
-cp -f "Desktop/build/libs/desktop_bridge.jar" "$LOCAL_SHARE_DIR/$DEST_FILE" 2>/dev/null || echo "[WARN] Skipped copy to $LOCAL_SHARE_DIR (read-only or unavailable)"
 
 APP_DATA_DIR="$HOME/.local/share/com.ryan.anymex/AnymeX/Runtime"
 if [[ -d "$HOME/.local/share/com.ryan.anymex" ]]; then
