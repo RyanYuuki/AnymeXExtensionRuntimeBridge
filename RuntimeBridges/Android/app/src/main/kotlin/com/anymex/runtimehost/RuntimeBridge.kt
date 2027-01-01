@@ -1728,25 +1728,88 @@ object RuntimeBridge {
     @JvmStatic
     @JvmOverloads
     fun shosetsuLoadExtension(id: String, luaCode: String, libDir: String? = null): Map<String, Any?> =
-        com.anymex.runtimehost.shosetsu.ShosetsuManager.loadExtension(id, luaCode, libDir)
+        com.anymex.shared.shosetsu.ShosetsuManager.loadExtension(id, luaCode, libDir)
 
     @JvmStatic
     fun shosetsuUnloadExtension(id: String) =
-        com.anymex.runtimehost.shosetsu.ShosetsuManager.unloadExtension(id)
+        com.anymex.shared.shosetsu.ShosetsuManager.unloadExtension(id)
 
     @JvmStatic
     fun shosetsuGetListing(id: String, listingIndex: Int, page: Int): Map<String, Any?> =
-        runBlocking { com.anymex.runtimehost.shosetsu.ShosetsuManager.getListing(id, listingIndex, page) }
+        runBlocking { com.anymex.shared.shosetsu.ShosetsuManager.getListing(id, listingIndex, page) }
 
     @JvmStatic
     fun shosetsuSearch(id: String, query: String, page: Int): Map<String, Any?> =
-        runBlocking { com.anymex.runtimehost.shosetsu.ShosetsuManager.search(id, query, page) }
+        runBlocking { com.anymex.shared.shosetsu.ShosetsuManager.search(id, query, page) }
 
     @JvmStatic
     fun shosetsuGetDetail(id: String, url: String): Map<String, Any?> =
-        runBlocking { com.anymex.runtimehost.shosetsu.ShosetsuManager.getDetail(id, url) }
+        runBlocking { com.anymex.shared.shosetsu.ShosetsuManager.getDetail(id, url) }
 
     @JvmStatic
     fun shosetsuGetPassage(id: String, chapterUrl: String): String =
-        runBlocking { com.anymex.runtimehost.shosetsu.ShosetsuManager.getPassage(id, chapterUrl) }
+        runBlocking { com.anymex.shared.shosetsu.ShosetsuManager.getPassage(id, chapterUrl) }
+
+    @JvmStatic
+    @JvmOverloads
+    fun ireaderLoadExtension(
+        context: Context,
+        id: String,
+        path: String,
+        className: String = com.anymex.shared.ireader.IReaderHost.DEFAULT_CLASS,
+    ): Map<String, Any?> {
+        com.anymex.shared.ireader.IReaderHost.configure(
+            clientProvider = { Injekt.get<NetworkHelper>().client },
+            uaProvider = { NetworkHelper.defaultUserAgentProvider() },
+            prefsDir = File(context.filesDir, "ireader_prefs"),
+        )
+        val optDir = File(context.codeCacheDir, "ireader_opt").apply { mkdirs() }
+        val file = File(path)
+        file.setReadOnly()
+        val parentLoader = RuntimeBridge::class.java.classLoader ?: context.classLoader
+        val loader = object : dalvik.system.DexClassLoader(file.absolutePath, optDir.absolutePath, null, parentLoader) {
+            private val parentPrefixes = listOf(
+                "java.", "javax.", "android.", "androidx.", "kotlin.", "kotlinx.",
+                "ireader.", "io.ktor.", "com.fleeksoft.", "co.touchlab.kermit.",
+                "org.slf4j.", "okhttp3.", "okio.", "com.google.gson.",
+            )
+            override fun loadClass(name: String?, resolve: Boolean): Class<*> {
+                if (name == null) throw ClassNotFoundException("null")
+                findLoadedClass(name)?.let { return it }
+                if (parentPrefixes.any { name.startsWith(it) }) {
+                    return super.loadClass(name, resolve)
+                }
+                return try {
+                    val c = findClass(name)
+                    if (resolve) resolveClass(c)
+                    c
+                } catch (_: ClassNotFoundException) {
+                    super.loadClass(name, resolve)
+                }
+            }
+        }
+        return com.anymex.shared.ireader.IReaderHost.loadFromClassLoader(id, loader, className)
+    }
+
+    @JvmStatic
+    fun ireaderUnloadExtension(id: String) =
+        com.anymex.shared.ireader.IReaderHost.unload(id)
+
+    @JvmStatic
+    fun ireaderGetListing(id: String, latest: Boolean, page: Int): Map<String, Any?> =
+        runBlocking { com.anymex.shared.ireader.IReaderHost.getListing(id, latest, page) }
+
+    @JvmStatic
+    fun ireaderSearch(id: String, query: String, page: Int): Map<String, Any?> =
+        runBlocking { com.anymex.shared.ireader.IReaderHost.search(id, query, page) }
+
+    @JvmStatic
+    @JvmOverloads
+    fun ireaderGetDetail(id: String, key: String, title: String = ""): Map<String, Any?> =
+        runBlocking { com.anymex.shared.ireader.IReaderHost.getDetail(id, key, title) }
+
+    @JvmStatic
+    @JvmOverloads
+    fun ireaderGetChapterText(id: String, chapterKey: String, chapterName: String = ""): String =
+        runBlocking { com.anymex.shared.ireader.IReaderHost.getChapterText(id, chapterKey, chapterName) }
 }

@@ -54,6 +54,10 @@ flutter:
     assets:
         - assets/js/nuvio_cryptojs.js
         - assets/js/lnreader_cheerio.js
+        - assets/js/yorin.js
+        - assets/js/yorin-media.js
+        - assets/js/vega.js
+        - assets/js/vega-tidy.js
     plugin:
         platforms:
             android:

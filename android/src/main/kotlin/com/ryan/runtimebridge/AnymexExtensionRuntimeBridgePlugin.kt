@@ -40,6 +40,7 @@ class AnymexExtensionRuntimeBridgePlugin : FlutterPlugin, ActivityAware {
     private lateinit var cloudStreamChannel: MethodChannel
     private lateinit var kotatsuChannel: MethodChannel
     private lateinit var shosetsuChannel: MethodChannel
+    private lateinit var ireaderChannel: MethodChannel
     private lateinit var videoStreamEventChannel: EventChannel
     private lateinit var aniyomiVideoStreamEventChannel: EventChannel
     private lateinit var loggingChannel: MethodChannel
@@ -85,6 +86,8 @@ class AnymexExtensionRuntimeBridgePlugin : FlutterPlugin, ActivityAware {
 
         shosetsuChannel = MethodChannel(binding.binaryMessenger, "shosetsuExtensionBridge")
         shosetsuChannel.setMethodCallHandler { call, result -> handleShosetsu(call, result) }
+        ireaderChannel = MethodChannel(binding.binaryMessenger, "ireaderExtensionBridge")
+        ireaderChannel.setMethodCallHandler { call, result -> handleIReader(call, result) }
 
         videoStreamEventChannel = EventChannel(binding.binaryMessenger, "cloudstreamExtensionBridge/videoStream")
         videoStreamEventChannel.setStreamHandler(object : EventChannel.StreamHandler {
@@ -675,6 +678,58 @@ class AnymexExtensionRuntimeBridgePlugin : FlutterPlugin, ActivityAware {
         }
     }
 
+    @Suppress("UNCHECKED_CAST")
+    private fun handleIReader(call: MethodCall, result: MethodResult) {
+        if (!ensureLoaded(result)) return
+        val ctx = effectiveContext() ?: return result.error("NO_CTX", "No context", null)
+        scope.launch {
+            try {
+                val args = call.arguments as? Map<*, *> ?: emptyMap<Any?, Any?>()
+                val res: Any? = when (call.method) {
+                    "loadExtension" -> {
+                        call("ireaderLoadExtension",
+                            ctx,
+                            args["id"] as String,
+                            args["path"] as String,
+                            args["className"] as? String ?: "tachiyomix.extension.Extension")
+                    }
+                    "unloadExtension" -> {
+                        call("ireaderUnloadExtension", args["id"] as String)
+                        null
+                    }
+                    "getListing" -> {
+                        call("ireaderGetListing",
+                            args["id"] as String,
+                            args["latest"] as? Boolean ?: false,
+                            (args["page"] as? Number)?.toInt() ?: 1)
+                    }
+                    "search" -> {
+                        call("ireaderSearch",
+                            args["id"] as String,
+                            args["query"] as? String ?: "",
+                            (args["page"] as? Number)?.toInt() ?: 1)
+                    }
+                    "getDetail" -> {
+                        call("ireaderGetDetail",
+                            args["id"] as String,
+                            args["key"] as? String ?: "",
+                            args["title"] as? String ?: "")
+                    }
+                    "getChapterText" -> {
+                        call("ireaderGetChapterText",
+                            args["id"] as String,
+                            args["chapterKey"] as? String ?: "",
+                            args["chapterName"] as? String ?: "")
+                    }
+                    else -> { withContext(Dispatchers.Main) { result.notImplemented() }; return@launch }
+                }
+                withContext(Dispatchers.Main) { result.success(res) }
+            } catch (e: Throwable) {
+                sendError(result, "IReader.${call.method}", e)
+            }
+        }
+    }
+
     private fun handleCloudStream(call: MethodCall, result: MethodResult) {
         if (!ensureLoaded(result)) return
         val ctx = effectiveContext() ?: return result.error("NO_CTX", "No context", null)
@@ -743,16 +798,6 @@ class AnymexExtensionRuntimeBridgePlugin : FlutterPlugin, ActivityAware {
                                 result.error("INVALID_ARG", "internalName required", null)
                             }
                         call("csUnloadPlugin", internalName)
-                    }
-                    "getExtensionSettings" -> {
-                        call("csGetExtensionSettings", ctx,
-                            call.argument<String>("pluginName") ?: "")
-                    }
-                    "setExtensionSettings" -> {
-                        call("csSetExtensionSettings", ctx,
-                            call.argument<String>("pluginName") ?: "",
-                            call.argument<String>("key") ?: "",
-                            call.argument<Any>("value"))
                     }
                     "openSettings" -> {
                         val pluginName = call.argument<String>("pluginName") ?: ""

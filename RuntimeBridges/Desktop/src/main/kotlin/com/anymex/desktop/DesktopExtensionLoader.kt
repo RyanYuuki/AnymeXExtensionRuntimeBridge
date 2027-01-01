@@ -283,34 +283,73 @@ object DesktopExtensionLoader {
                 val id = getSafeString("id")
                 val luaCode = getSafeString("luaCode")
                 val libDir = methodArgs.get("libDir")?.let { if (it.isJsonPrimitive) it.asString else null }
-                com.anymex.desktop.shosetsu.ShosetsuManager.loadExtension(id, luaCode, libDir)
+                com.anymex.shared.shosetsu.ShosetsuManager.loadExtension(id, luaCode, libDir)
             }
             "shosetsuUnloadExtension" -> {
                 val id = getSafeString("id")
-                com.anymex.desktop.shosetsu.ShosetsuManager.unloadExtension(id)
+                com.anymex.shared.shosetsu.ShosetsuManager.unloadExtension(id)
                 "null"
             }
             "shosetsuGetListing" -> {
                 val id = getSafeString("id")
                 val listingIndex = getSafeInt("listingIndex", 0)
                 val page = getSafeInt("page", 1)
-                com.anymex.desktop.shosetsu.ShosetsuManager.getListing(id, listingIndex, page)
+                com.anymex.shared.shosetsu.ShosetsuManager.getListing(id, listingIndex, page)
             }
             "shosetsuSearch" -> {
                 val id = getSafeString("id")
                 val query = getSafeString("query")
                 val page = getSafeInt("page", 1)
-                com.anymex.desktop.shosetsu.ShosetsuManager.search(id, query, page)
+                com.anymex.shared.shosetsu.ShosetsuManager.search(id, query, page)
             }
             "shosetsuGetDetail" -> {
                 val id = getSafeString("id")
                 val url = getSafeString("url")
-                com.anymex.desktop.shosetsu.ShosetsuManager.getDetail(id, url)
+                com.anymex.shared.shosetsu.ShosetsuManager.getDetail(id, url)
             }
             "shosetsuGetPassage" -> {
                 val id = getSafeString("id")
                 val chapterUrl = getSafeString("chapterUrl")
-                com.anymex.desktop.shosetsu.ShosetsuManager.getPassage(id, chapterUrl)
+                com.anymex.shared.shosetsu.ShosetsuManager.getPassage(id, chapterUrl)
+            }
+            "ireaderLoadExtension" -> {
+                val id = getSafeString("id")
+                val path = getSafeString("path")
+                val className = getSafeString("className").ifEmpty { com.anymex.shared.ireader.IReaderHost.DEFAULT_CLASS }
+                com.anymex.shared.ireader.IReaderHost.configure(
+                    clientProvider = { uy.kohesive.injekt.Injekt.get<NetworkHelper>().client },
+                    uaProvider = { NetworkHelper.defaultUserAgentProvider() },
+                )
+                com.anymex.shared.ireader.IReaderHost.loadFromJar(id, path, className)
+            }
+            "ireaderUnloadExtension" -> {
+                val id = getSafeString("id")
+                com.anymex.shared.ireader.IReaderHost.unload(id)
+                "null"
+            }
+            "ireaderGetListing" -> {
+                val id = getSafeString("id")
+                val latest = methodArgs.get("latest")?.let { if (it.isJsonPrimitive) it.asBoolean else false } ?: false
+                val page = getSafeInt("page", 1)
+                com.anymex.shared.ireader.IReaderHost.getListing(id, latest, page)
+            }
+            "ireaderSearch" -> {
+                val id = getSafeString("id")
+                val query = getSafeString("query")
+                val page = getSafeInt("page", 1)
+                com.anymex.shared.ireader.IReaderHost.search(id, query, page)
+            }
+            "ireaderGetDetail" -> {
+                val id = getSafeString("id")
+                val key = getSafeString("key")
+                val title = getSafeString("title")
+                com.anymex.shared.ireader.IReaderHost.getDetail(id, key, title)
+            }
+            "ireaderGetChapterText" -> {
+                val id = getSafeString("id")
+                val chapterKey = getSafeString("chapterKey")
+                val chapterName = getSafeString("chapterName")
+                com.anymex.shared.ireader.IReaderHost.getChapterText(id, chapterKey, chapterName)
             }
             "csSearch" -> {
                 val sourceId = getSafeString("sourceId")

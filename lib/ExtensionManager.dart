@@ -130,6 +130,8 @@ class ExtensionManager extends GetxController {
       NuvioPluginExtensions(),
       SeanimeExtensions(),
       AidokuExtensions(),
+      YorinExtensions(),
+      VegaExtensions(),
     ]);
 
     await onRuntimeBridgeInitialization();
@@ -149,6 +151,7 @@ class ExtensionManager extends GetxController {
             CloudStreamExtensions(),
             KotatsuExtensions(),
             ShosetsuExtensions(),
+            IReaderExtensions(),
           ] else if (Platform.isWindows ||
               Platform.isLinux ||
               Platform.isMacOS ||
@@ -158,6 +161,7 @@ class ExtensionManager extends GetxController {
             DesktopCloudStreamExtensions(),
             DesktopKotatsuExtensions(),
             ShosetsuExtensions(),
+            IReaderExtensions(),
           ],
         ],
         insertAtStart: true,
