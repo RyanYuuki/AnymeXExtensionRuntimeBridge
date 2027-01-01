@@ -1,0 +1,28 @@
+Third-Party Notices
+===================
+
+AnymeX Extension Runtime Bridge is licensed under the Unabandon Public License
+(UPL), which incorporates the GNU General Public License v3.0 (GPL-3.0).
+
+This repository incorporates or adapts components from the following projects:
+
+Streamlah (GPL-3.0)
+-------------------
+Upstream: https://github.com/Latrixz/streamlah
+
+- Desktop CloudStream engine runtime JARs bundled under
+  `RuntimeBridges/Desktop/src/main/resources/cs3_runtime/`
+  (`engine-core.jar`, `engine-jvm.jar`, `ui-core.jar`, `android-stubs.jar`,
+  `app-shims.jar`, `framework-gen.jar`, `manga-entry.jar`, and companion
+  dependencies listed in `manifest.txt`).
+- Desktop headless Compose bridge JAR bundled under
+  `RuntimeBridges/Desktop/src/main/resources/cs3_runtime/compose/`
+  (`engine-compose.jar`, used with JetBrains Compose Multiplatform Desktop and
+  Skiko).
+- JavaScript runtime bundles under `assets/js/`
+  (`yorin.js`, `yorin-media.js`, `vega.js`, `vega-tidy.js`).
+- Design patterns adapted for the Flutter `UiTree` settings flattener
+  (`OwnScreens.kt` -> `cs_uitree_dialog.dart`) and the shared QuickJS worker
+  (`lib/Services/Shared/SharedJsWorker.dart`).
+
+See `README.md` for the full list of upstream credits and licenses.
