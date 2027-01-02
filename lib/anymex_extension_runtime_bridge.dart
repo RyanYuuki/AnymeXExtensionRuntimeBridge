@@ -44,6 +44,7 @@ export './Services/Shared/PackagedSource.dart';
 export './Services/Shared/TachiyomiRepo.dart';
 export './Extensions/Addon.dart';
 export './Engines/TorrentEngine/TorrentEngine.dart';
+export './Engines/FfmpegEngine/FfmpegEngine.dart';
 export './Services/Stremio/Models/StremioManifest.dart';
 export './Services/Stremio/Models/StremioMeta.dart';
 export './Services/Stremio/Models/StremioStream.dart';
