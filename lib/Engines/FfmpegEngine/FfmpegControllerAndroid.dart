@@ -105,14 +105,24 @@ class FfmpegControllerAndroid implements FfmpegController {
 
     final sw = Stopwatch()..start();
     try {
+      final logFile = p.join(
+        Directory.systemTemp.path,
+        'anymex_ffk_log_$sessionId.txt',
+      );
       final rc = await _runInIsolate(
         libDir: libDir,
+        logFile: logFile,
         isProbe: false,
         argvList: ['ffmpeg', ...finalArgs],
       );
       final resolvedRc = _cancelled ? FfmpegReturnCode.cancel : rc;
+      final output = await _readTail(logFile);
+      if (onLog != null) {
+        const LineSplitter().convert(output).forEach(onLog);
+      }
       return FfmpegResult(
         sessionId: sessionId,
+        output: output,
         returnCode: FfmpegReturnCode(resolvedRc),
         durationMs: sw.elapsedMilliseconds,
       );
@@ -122,6 +132,50 @@ class FfmpegControllerAndroid implements FfmpegController {
         try {
           if (await progressFile.exists()) await progressFile.delete();
         } catch (_) {}
+      }
+    }
+  }
+
+  /// Last part of the captured FFmpeg log; the file is removed afterwards.
+  static Future<String> _readTail(String path) async {
+    try {
+      final file = File(path);
+      final bytes = await file.readAsBytes();
+      await file.delete();
+      final from = bytes.length > 8192 ? bytes.length - 8192 : 0;
+      return utf8.decode(bytes.sublist(from), allowMalformed: true);
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /// FFmpeg logs to stderr, which Android throws away. Point it at a file
+  /// while [body] runs. Returns the result of [body].
+  static int _withStderr(String? path, int Function() body) {
+    if (path == null) return body();
+    final libc = DynamicLibrary.process();
+    final creat = libc.lookupFunction<Int Function(Pointer<Utf8>, Int),
+        int Function(Pointer<Utf8>, int)>('creat');
+    final dup = libc
+        .lookupFunction<Int Function(Int), int Function(int)>('dup');
+    final dup2 = libc.lookupFunction<Int Function(Int, Int),
+        int Function(int, int)>('dup2');
+    final close = libc
+        .lookupFunction<Int Function(Int), int Function(int)>('close');
+
+    final cPath = path.toNativeUtf8();
+    final fd = creat(cPath, 384); // 0600
+    calloc.free(cPath);
+    if (fd < 0) return body();
+    final saved = dup(2);
+    dup2(fd, 2);
+    close(fd);
+    try {
+      return body();
+    } finally {
+      if (saved >= 0) {
+        dup2(saved, 2);
+        close(saved);
       }
     }
   }
@@ -270,6 +324,7 @@ class FfmpegControllerAndroid implements FfmpegController {
     required String libDir,
     required bool isProbe,
     required List<String> argvList,
+    String? logFile,
   }) {
     final isArmv7 = Abi.current() == Abi.androidArm;
     final libName =
@@ -288,7 +343,7 @@ class FfmpegControllerAndroid implements FfmpegController {
           allocated.add(ptr);
           argv[i] = ptr;
         }
-        return exec(argvList.length, argv);
+        return _withStderr(logFile, () => exec(argvList.length, argv));
       } finally {
         for (final ptr in allocated) {
           calloc.free(ptr);
