@@ -73,6 +73,14 @@ class FfmpegControllerAndroid implements FfmpegController {
     _initialized = true;
   }
 
+  Directory get _tempDir {
+    final dir = Directory(p.join(p.dirname(libDir), 'tmp'));
+    if (!dir.existsSync()) {
+      dir.createSync(recursive: true);
+    }
+    return dir;
+  }
+
   @override
   Future<FfmpegResult> execute(
     List<String> arguments, {
@@ -88,11 +96,12 @@ class FfmpegControllerAndroid implements FfmpegController {
     File? progressFile;
     Timer? pollTimer;
     final finalArgs = List<String>.from(arguments);
+    final tempDirPath = _tempDir.path;
 
     if (onStatistics != null && !finalArgs.contains('-progress')) {
       progressFile = File(
         p.join(
-          Directory.systemTemp.path,
+          tempDirPath,
           'anymex_ffk_progress_$sessionId.txt',
         ),
       );
@@ -106,18 +115,19 @@ class FfmpegControllerAndroid implements FfmpegController {
     final sw = Stopwatch()..start();
     try {
       final logFile = p.join(
-        Directory.systemTemp.path,
+        tempDirPath,
         'anymex_ffk_log_$sessionId.txt',
       );
-      final rc = await _runInIsolate(
+      final run = await _runInIsolate(
         libDir: libDir,
         logFile: logFile,
         isProbe: false,
         argvList: ['ffmpeg', ...finalArgs],
       );
-      final resolvedRc = _cancelled ? FfmpegReturnCode.cancel : rc;
-      final output = await _readTail(logFile);
-      if (onLog != null) {
+      final resolvedRc = _cancelled ? FfmpegReturnCode.cancel : run.rc;
+      final tail = await _readTail(logFile);
+      final output = tail.isNotEmpty ? tail : (run.captureError ?? '');
+      if (onLog != null && output.isNotEmpty) {
         const LineSplitter().convert(output).forEach(onLog);
       }
       return FfmpegResult(
@@ -151,8 +161,8 @@ class FfmpegControllerAndroid implements FfmpegController {
 
   /// FFmpeg logs to stderr, which Android throws away. Point it at a file
   /// while [body] runs. Returns the result of [body].
-  static int _withStderr(String? path, int Function() body) {
-    if (path == null) return body();
+  static (int, String?) _withStderr(String? path, int Function() body) {
+    if (path == null) return (body(), null);
     final libc = DynamicLibrary.process();
     final creat = libc.lookupFunction<Int Function(Pointer<Utf8>, Int),
         int Function(Pointer<Utf8>, int)>('creat');
@@ -162,17 +172,22 @@ class FfmpegControllerAndroid implements FfmpegController {
         int Function(int, int)>('dup2');
     final close = libc
         .lookupFunction<Int Function(Int), int Function(int)>('close');
+    final fflush = libc.lookupFunction<Int Function(Pointer<Void>),
+        int Function(Pointer<Void>)>('fflush');
 
     final cPath = path.toNativeUtf8();
-    final fd = creat(cPath, 384); // 0600
+    final fd = creat(cPath, 384);
     calloc.free(cPath);
-    if (fd < 0) return body();
+    if (fd < 0) {
+      return (body(), 'stderr capture failed for $path');
+    }
     final saved = dup(2);
     dup2(fd, 2);
     close(fd);
     try {
-      return body();
+      return (body(), null);
     } finally {
+      fflush(nullptr);
       if (saved >= 0) {
         dup2(saved, 2);
         close(saved);
@@ -245,14 +260,14 @@ class FfmpegControllerAndroid implements FfmpegController {
     _ensureLoaded();
     final sessionId = _nextSessionId++;
     final sw = Stopwatch()..start();
-    final rc = await _runInIsolate(
+    final run = await _runInIsolate(
       libDir: libDir,
       isProbe: true,
       argvList: ['ffprobe', ...arguments],
     );
     return FfmpegResult(
       sessionId: sessionId,
-      returnCode: FfmpegReturnCode(rc),
+      returnCode: FfmpegReturnCode(run.rc),
       durationMs: sw.elapsedMilliseconds,
     );
   }
@@ -272,7 +287,7 @@ class FfmpegControllerAndroid implements FfmpegController {
     _ensureLoaded();
     final outFile = File(
       p.join(
-        Directory.systemTemp.path,
+        _tempDir.path,
         'anymex_ffk_probe_${DateTime.now().microsecondsSinceEpoch}.json',
       ),
     );
@@ -320,7 +335,7 @@ class FfmpegControllerAndroid implements FfmpegController {
   @override
   Future<String?> getPackageName() async => 'min';
 
-  static Future<int> _runInIsolate({
+  static Future<({int rc, String? captureError})> _runInIsolate({
     required String libDir,
     required bool isProbe,
     required List<String> argvList,
@@ -343,7 +358,9 @@ class FfmpegControllerAndroid implements FfmpegController {
           allocated.add(ptr);
           argv[i] = ptr;
         }
-        return _withStderr(logFile, () => exec(argvList.length, argv));
+        final (rc, captureError) =
+            _withStderr(logFile, () => exec(argvList.length, argv));
+        return (rc: rc, captureError: captureError);
       } finally {
         for (final ptr in allocated) {
           calloc.free(ptr);
