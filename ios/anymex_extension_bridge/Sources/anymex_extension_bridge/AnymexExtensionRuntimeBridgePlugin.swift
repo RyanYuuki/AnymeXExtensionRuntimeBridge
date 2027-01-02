@@ -8,6 +8,7 @@ import anymex_embedded_jvm
 public final class AnymexExtensionRuntimeBridgePlugin: NSObject, FlutterPlugin {
   private var vmRequested = false
   private let torrServerBridge = TorrServerBridge()
+  private let ffmpegKitBridge = FfmpegKitBridge()
 
   public static func register(with registrar: FlutterPluginRegistrar) {
     let channel = FlutterMethodChannel(
@@ -20,6 +21,7 @@ public final class AnymexExtensionRuntimeBridgePlugin: NSObject, FlutterPlugin {
     }
     instance.observeApplicationLifecycle()
     instance.torrServerBridge.attach(to: registrar)
+    instance.ffmpegKitBridge.attach(to: registrar)
   }
 
   public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
