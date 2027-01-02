@@ -146,7 +146,6 @@ class FfmpegControllerAndroid implements FfmpegController {
     }
   }
 
-  /// Last part of the captured FFmpeg log; the file is removed afterwards.
   static Future<String> _readTail(String path) async {
     try {
       final file = File(path);
@@ -159,8 +158,6 @@ class FfmpegControllerAndroid implements FfmpegController {
     }
   }
 
-  /// FFmpeg logs to stderr, which Android throws away. Point it at a file
-  /// while [body] runs. Returns the result of [body].
   static (int, String?) _withStderr(String? path, int Function() body) {
     if (path == null) return (body(), null);
     final libc = DynamicLibrary.process();
