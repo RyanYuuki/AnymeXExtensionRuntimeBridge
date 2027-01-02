@@ -3,6 +3,31 @@ import Flutter
 import ffmpegkit
 #endif
 
+#if canImport(ffmpegkit)
+@objc private protocol FfmpegKitSessionAccess {
+  @objc(getSessionId) func sessionIdValue() -> Int
+  @objc(getReturnCode) func returnCodeValue() -> ReturnCode?
+  @objc(getAllLogsAsStringWithTimeout:) func logsValue(timeout: Int32) -> String?
+  @objc(getFailStackTrace) func failStackTraceValue() -> String?
+  @objc(getDuration) func durationValue() -> Int
+}
+
+private func access(_ session: AnyObject) -> FfmpegKitSessionAccess {
+  unsafeBitCast(session, to: FfmpegKitSessionAccess.self)
+}
+
+private func payload(for session: AnyObject?) -> [String: Any] {
+  let info = session.map(access)
+  return [
+    "sessionId": info?.sessionIdValue() ?? 0,
+    "returnCode": Int(info?.returnCodeValue()?.getValue() ?? -1),
+    "output": info?.logsValue(timeout: 2000) ?? "",
+    "failStackTrace": info?.failStackTraceValue() ?? "",
+    "durationMs": info?.durationValue() ?? 0,
+  ]
+}
+#endif
+
 final class FfmpegKitBridge: NSObject {
   private var channel: FlutterMethodChannel?
   #if canImport(ffmpegkit)
@@ -42,15 +67,7 @@ final class FfmpegKitBridge: NSObject {
         withArgumentsAsync: cmdArgs,
         withCompleteCallback: { [weak self] completed in
           guard let self, let completed else { return }
-          let sid = Int(completed.getSessionId())
-          let payload: [String: Any] = [
-            "sessionId": sid,
-            "returnCode": Int(completed.getReturnCode()?.getValue() ?? -1),
-            "output": completed.getAllLogsAsString(withTimeout: 2000) ?? "",
-            "failStackTrace": completed.getFailStackTrace() ?? "",
-            "durationMs": Int(completed.getDuration()),
-          ]
-          self.finishSession(sid, payload: payload)
+          self.finishSession(access(completed).sessionIdValue(), payload: payload(for: completed))
         },
         withLogCallback: { [weak self] log in
           guard let self, let log else { return }
@@ -80,7 +97,7 @@ final class FfmpegKitBridge: NSObject {
             self.channel?.invokeMethod("onStatistics", arguments: payload)
           }
         })
-      sessionId = Int(session?.getSessionId() ?? 0)
+      sessionId = session.map { access($0).sessionIdValue() } ?? 0
       result(["sessionId": sessionId])
 
     case "waitForSession":
@@ -104,15 +121,9 @@ final class FfmpegKitBridge: NSObject {
       }
       DispatchQueue.global(qos: .userInitiated).async {
         let session = FFprobeKit.execute(withArguments: cmdArgs)
-        let payload: [String: Any] = [
-          "sessionId": Int(session?.getSessionId() ?? 0),
-          "returnCode": Int(session?.getReturnCode()?.getValue() ?? -1),
-          "output": session?.getAllLogsAsString(withTimeout: 2000) ?? "",
-          "failStackTrace": session?.getFailStackTrace() ?? "",
-          "durationMs": Int(session?.getDuration() ?? 0),
-        ]
+        let response = payload(for: session)
         DispatchQueue.main.async {
-          result(payload)
+          result(response)
         }
       }
 
